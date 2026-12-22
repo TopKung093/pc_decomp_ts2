@@ -6,15 +6,16 @@ on:
   workflow_dispatch:
 
 env:
-  ANDROID_SDK_ROOT: ${{ runner.temp }}/android-sdk
-  ANDROID_SDK: ${{ runner.temp }}/android-sdk
-  ANDROID_NDK: ${{ runner.temp }}/android-sdk/ndk/27.2.12479018
   PORT_LAUNCHER: android/launcher
 
 jobs:
   build-arm64:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    env:
+      ANDROID_SDK_ROOT: ${{ runner.temp }}/android-sdk
+      ANDROID_SDK: ${{ runner.temp }}/android-sdk
+      ANDROID_NDK: ${{ runner.temp }}/android-sdk/ndk/27.2.12479018
 
     steps:
       - name: Checkout repository with submodules
