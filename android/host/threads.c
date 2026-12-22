@@ -749,7 +749,7 @@ void void_blocking_end(void)
  * on hand-overs at speed 3. It now offers only after holding the machine for
  * MAIN_SLICE_NS, or at once to an urgent waiter (the audio producer), which
  * keeps it for such a slice itself; the others still give way at once. */
-#define MAIN_SLICE_NS 2000000ull
+#define MAIN_SLICE_NS 3000000ull
 static void yield_hook(void)
 {
     if (!machine_contended()) return;

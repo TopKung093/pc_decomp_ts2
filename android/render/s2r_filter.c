@@ -17,6 +17,7 @@
  * (the stored rows are Direct3D's, top-down); only the window pass flips. */
 #include "s2r_internal.h"
 #include "../host/fsr1.h"
+#include "../host/upscalers.h"
 #include "../host/d3d9_filter.h"
 #include "../host/sims2_settings.h"
 #include <stdio.h>
@@ -33,7 +34,7 @@ static const char vertex_vulkan[] =
 
 const char *s2r_filter_vertex(int vulkan) { return vulkan ? vertex_vulkan : vertex_gles; }
 
-/* s2r_filter: xy the output size, z the RCAS sharpness (fsr1_rcas_con). */
+/* s2r_filter: xy the output size, z the RCAS/CAS/NIS sharpness. */
 static const char common_gles[] =
     "#version 310 es\nprecision highp float;precision highp int;\n"
     "uniform highp sampler2D image;uniform highp vec4 s2r_filter;\n"
@@ -62,6 +63,14 @@ char *s2r_filter_fragment(int which, int vulkan)
         lib = fsr1_rcas_glsl;
         body = "void main(){color=FsrRcasH(sharp);color.a=1.0;}\n";
         break;
+    case S2R_FILTER_CAS:
+        lib = upscaler_cas_glsl;
+        body = "void main(){color=vpCas(sharp);}\n";
+        break;
+    case S2R_FILTER_NIS:
+        lib = upscaler_nis_glsl;
+        body = "void main(){color=vpNis(sharp);}\n";
+        break;
     case S2R_FILTER_FXAA:
         body = d3d_fxaa_glsl;
         break;
@@ -81,17 +90,19 @@ char *s2r_filter_fragment(int which, int vulkan)
 
 const char *s2r_filter_name(int which)
 {
-    static const char *const names[S2R_FILTER_COUNT] = { "EASU", "RCAS", "FXAA", "bilinear", "copy" };
+    static const char *const names[S2R_FILTER_COUNT] = { "EASU", "RCAS", "CAS", "NIS", "FXAA", "bilinear", "copy" };
     return which >= 0 && which < S2R_FILTER_COUNT ? names[which] : "?";
 }
 
 /* The present's chain for the launcher's choices: up to three passes into images of the output
- * size, the last one shown. FSR 1: EASU, RCAS; FXAA after it, or after a bilinear resample when
- * the scene has another size (the Direct3D 9 layer's order). Returns the pass count. */
+ * size, the last one shown. 1 = FSR 1 (EASU, RCAS), 2 = CAS, 4 = NIS; FXAA after it, or after
+ * a bilinear resample when the scene has another size. Returns the pass count. */
 int s2r_filter_chain(uint32_t in_w, uint32_t in_h, uint32_t out_w, uint32_t out_h, int passes[3])
 {
     int upscaler = s2_render_upscaler(), aa = s2_render_aa(), n = 0;
-    if (upscaler) { passes[n++] = S2R_FILTER_EASU; passes[n++] = S2R_FILTER_RCAS; }
+    if (upscaler == 1) { passes[n++] = S2R_FILTER_EASU; passes[n++] = S2R_FILTER_RCAS; }
+    else if (upscaler == 2) { passes[n++] = S2R_FILTER_CAS; }
+    else if (upscaler == 4) { passes[n++] = S2R_FILTER_NIS; }
     if (aa) {
         if (!upscaler && (in_w != out_w || in_h != out_h)) passes[n++] = S2R_FILTER_LINEAR;
         passes[n++] = S2R_FILTER_FXAA;

@@ -28,10 +28,33 @@ if _CASTAWAY_REPORT.is_file() and "--no-castaway" not in sys.argv:
     MODULES = ("sims2", "ijl15", "castaway")
 CASTAWAY_NATIVE_CPS = frozenset(int(pc, 0) for pc in json.loads(
     (ROOT / "config/Castaway.json").read_bytes()).get("resolver_native_entries", []))
-NDK = Path(os.environ.get("ANDROID_NDK", str(Path(os.environ["LOCALAPPDATA"]) / "Android/Sdk/ndk/27.2.12479018")))
-TOOLCHAIN = NDK / "toolchains/llvm/prebuilt/windows-x86_64"
-CLANG = TOOLCHAIN / "bin/clang.exe"
-CLANGXX = TOOLCHAIN / "bin/clang++.exe"
+def _default_sdk():
+    for var in ("ANDROID_SDK", "ANDROID_SDK_ROOT", "ANDROID_HOME"):
+        if os.environ.get(var):
+            return Path(os.environ[var])
+    if os.environ.get("LOCALAPPDATA"):
+        return Path(os.environ["LOCALAPPDATA"]) / "Android/Sdk"
+    return Path.home() / "Android/Sdk"
+
+
+def _ndk_host_tag(ndk):
+    import platform
+    system = platform.system().lower()
+    if system == "windows":
+        return "windows-x86_64", ".exe"
+    if system == "darwin":
+        for tag in ("darwin-x86_64", "darwin-arm64"):
+            if (ndk / "toolchains/llvm/prebuilt" / tag).is_dir():
+                return tag, ""
+        return "darwin-x86_64", ""
+    return "linux-x86_64", ""
+
+
+NDK = Path(os.environ.get("ANDROID_NDK", os.environ.get("ANDROID_NDK_HOME", str(_default_sdk() / "ndk/27.2.12479018"))))
+HOST_TAG, EXE = _ndk_host_tag(NDK)
+TOOLCHAIN = NDK / "toolchains/llvm/prebuilt" / HOST_TAG
+CLANG = TOOLCHAIN / ("bin/clang" + EXE)
+CLANGXX = TOOLCHAIN / ("bin/clang++" + EXE)
 API = 29
 # The APK's minSdkVersion (Android 8.0). The generated objects keep the API 29 target (their
 # fingerprints, hours of compilation; they use no thread-local storage and no libc symbol newer
@@ -52,15 +75,15 @@ COMMON = ["--target=" + TARGET, "-fno-strict-aliasing", "-fwrapv", "-fvisibility
           "-ffp-contract=off", "-fno-math-errno", "-g0", "-ffunction-sections"]
 # The ring of the last function entries (RECOMP_TRACE: what a trap or fatal
 # signal dumps) costs a load and two stores at every call; --trace builds it.
-GENERATED_FLAGS = COMMON + ["-O2", "-w", "-DRECOMP_GENERATED_CODE", "-Iandroid/runtime"]
-HOST_FLAGS = COMMON + ["-O2", "-std=gnu11", "-Wall", "-Wno-unused-function", "-Wno-unused-variable",
+GENERATED_FLAGS = COMMON + ["-O3", "-w", "-DRECOMP_GENERATED_CODE", "-Iandroid/runtime"]
+HOST_FLAGS = COMMON + ["-O3", "-std=gnu11", "-Wall", "-Wno-unused-function", "-Wno-unused-variable",
                        "-DRECOMP_TRACE", "-Iandroid/runtime", "-Iandroid/host"]
 # MojoShader (zlib), pinned in dependencies.json; only the profiles the host uses.
 MOJO_DIR = "reference/mojoshader"
 MOJO_SOURCES = ["mojoshader.c", "mojoshader_common.c", "mojoshader_assembler.c", "mojoshader_preprocessor.c",
                 "mojoshader_lexer.c", "profiles/mojoshader_profile_common.c", "profiles/mojoshader_profile_glsl.c",
                 "profiles/mojoshader_profile_d3d.c", "profiles/mojoshader_profile_bytecode.c"]
-MOJO_FLAGS = COMMON + ["-O2", "-w", "-DMOJOSHADER_FLIP_RENDERTARGET", "-DMOJOSHADER_DEPTH_CLIPPING",
+MOJO_FLAGS = COMMON + ["-O3", "-w", "-DMOJOSHADER_FLIP_RENDERTARGET", "-DMOJOSHADER_DEPTH_CLIPPING",
                        "-DSUPPORT_PROFILE_HLSL=0", "-DSUPPORT_PROFILE_ARB1=0", "-DSUPPORT_PROFILE_ARB1_NV=0",
                        "-DSUPPORT_PROFILE_METAL=0", "-DSUPPORT_PROFILE_SPIRV=0", "-DSUPPORT_PROFILE_GLSPIRV=0",
                        "-DSUPPORT_PROFILE_GLSL120=0", "-I" + MOJO_DIR, "-Iandroid/runtime"]
@@ -1470,7 +1493,7 @@ def main():
         common_object = common_functions.require_host_only(
             OUT, flags=GENERATED_FLAGS, runtime_headers=runtime_headers, profile=args.pgo_use,
             generated_paths=generated_sources(), root=ROOT, context=fold_context, cache=cache,
-            profdata_exe=TOOLCHAIN / "bin/llvm-profdata.exe")
+            profdata_exe=TOOLCHAIN / ("bin/llvm-profdata" + EXE))
         print("[common] host-only uses the existing normal-build receipt", flush=True)
     else:
         # override_source restores full bodies (and writes them). Outlining is a
@@ -1500,7 +1523,7 @@ def main():
         outlined = common_functions.outline_staged(
             staged, out_dir=OUT, generated_flags=list(GENERATED_FLAGS), runtime_headers=runtime_headers,
             native_overrides=NATIVE_OVERRIDES, profile=args.pgo_use,
-            profdata_exe=TOOLCHAIN / "bin/llvm-profdata.exe",
+            profdata_exe=TOOLCHAIN / ("bin/llvm-profdata" + EXE),
             root=ROOT, disabled_reason=fold_reason, context=fold_context)
         common_object = outlined.common_object
         for record in outlined.records:
@@ -1544,7 +1567,7 @@ def main():
             flags = [f for f in flags if f != "-DRECOMP_TRACE"] + [
                 f for f in GENERATED_FLAGS if f in ("-DRECOMP_TRACE", "-DRECOMP_PLAIN_MEMORY", "-fmax-type-align=1")]
         if source.name == "castaway_resolver.c" and args.castaway_opt != 2:
-            flags = [flag for flag in flags if flag != "-O2"] + [f"-O{args.castaway_opt}"]
+            flags = [flag for flag in flags if flag not in ("-O2", "-O3")] + [f"-O{args.castaway_opt}"]
             print(f"[host] Castaway protected code: -O{args.castaway_opt}")
         if args.abi == "arm32" and source.name == "castaway_resolver.c":
             # This host TU contains lifted x87 memory operands too.
@@ -1562,7 +1585,8 @@ def main():
         inputs = [sha_file(source), host_digest, header_digest(sorted((ROOT / MOJO_DIR).glob("*.h"))), compiler_sha, render_flags]
         jobs.append((source, obj, render_flags, hashlib.sha256(json.dumps(inputs).encode()).hexdigest()))
     glslang_build_info()
-    cxx_flags = COMMON + EMULATED_TLS + ["-O2", "-std=c++17", "-fno-exceptions", "-fno-rtti", "-DGLSLANG_OSINCLUDE_UNIX",
+    cxx_opt = "-O2" if args.abi == "arm32" else "-O3"
+    cxx_flags = COMMON + EMULATED_TLS + [cxx_opt, "-std=c++17", "-fno-exceptions", "-fno-rtti", "-DGLSLANG_OSINCLUDE_UNIX",
                           "-I" + str(GLSLANG), "-I" + str(RENDER_GEN)]
     cxx_sha = sha_file(CLANGXX)
     glslang_digest = header_digest([RENDER_GEN / "glslang/build_info.h"])
@@ -1635,7 +1659,8 @@ def main():
     # 4 KB pages misses the instruction TLB unless the hot part is packed.
     if args.lto:
         cache = OUT / "thinlto-cache"
-        link += ["-flto=thin", f"-Wl,--thinlto-jobs={args.jobs}", "-Wl,--thinlto-cache-dir=" + cache.as_posix(), "-O2"]
+        lto_opt = "-O2" if args.abi == "arm32" else "-O3"
+        link += ["-flto=thin", f"-Wl,--thinlto-jobs={args.jobs}", "-Wl,--thinlto-cache-dir=" + cache.as_posix(), lto_opt]
         if args.pgo_use:
             link.append("-fprofile-instr-use=" + Path(args.pgo_use).resolve().as_posix())
     order = ROOT / "build/pgo/order.txt"
@@ -1646,7 +1671,7 @@ def main():
     if result.returncode:
         print(result.stderr[-6000:])
         sys.exit(1)
-    headers = subprocess.run([str(TOOLCHAIN / "bin/llvm-readelf.exe"), "-lW", str(output)], capture_output=True, text=True).stdout
+    headers = subprocess.run([str(TOOLCHAIN / ("bin/llvm-readelf" + EXE)), "-lW", str(output)], capture_output=True, text=True).stdout
     if any(line.split()[:1] == ["TLS"] for line in headers.splitlines()):
         print(f"{output} has a PT_TLS segment: Android before 10 cannot load it (compile the object with -femulated-tls)")
         sys.exit(1)

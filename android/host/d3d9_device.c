@@ -588,11 +588,27 @@ static void run_present(void *args)
 }
 
 /* The frame's budget for the performance hints: the frame rate limit, or
- * the display's 120 Hz without one. */
+ * the display's 120 Hz without one (30 FPS while fast-forwarding). */
 static int64_t frame_budget_ns(void)
 {
     int fps = s2_fps_limit();
+    if (s2_sim_fast_forward() && (fps <= 0 || fps > 30)) fps = 30;
     return 1000000000ll / (fps > 0 ? fps : 120);
+}
+
+/* Read Legacy simulator speed state directly from guest memory (safe on the
+ * main guest thread holding the machine lock; zero guest calls). */
+static int detect_fast_forward(void)
+{
+#ifdef VOID_HAS_CASTAWAY
+    if (s2_is_castaway()) return 0;
+#endif
+    if (!void_vm_readable(0xA10CC2ACu, 4)) return 0;
+    uint32_t simulator = MEM32(0xA10CC2ACu);
+    if (!simulator || !void_vm_readable(simulator, 0x40) || MEM32(simulator) != 0xA0DCA99Cu) return 0;
+    uint32_t state = MEM32(simulator + 0x3C), speed = state & 65535u;
+    /* Paused = state >> 16; normal = 2 (1x); fast-forward = 3 (2x) or 4 (3x). */
+    return !(state >> 16) && (speed == 3u || speed == 4u);
 }
 
 void s2_preview_frame_submitted(void);
@@ -633,12 +649,30 @@ void d3d_present(d3d_device *d)
 {
     if (defer_ui_resize_present(d)) return;
     if (defer_scene_start_present(d)) return;
-    static uint64_t frame_start;
+    static uint64_t frame_start, last_presented_ns;
+    static int perf_hint_started;
     uint64_t now = void_monotonic_ns();
+    int ff = detect_fast_forward();
+    s2_set_sim_fast_forward(ff);
+    void_audio_set_fast_forward(ff);
+    /* During 2x/3x fast-forward, cap visual presents to 30 FPS so SimAntics
+     * ticks run at full speed without blocking on redundant swap/post-process work. */
+    if (ff && d->frame >= 8 && !(void_audio_pause_state() & 1u) &&
+        scene_has_retained_frame(d) && last_presented_ns &&
+        now - last_presented_ns < 33333333ull) {
+        d3d_rt_sync_state(d);
+        d3d_rt_flush();
+        return;
+    }
+    last_presented_ns = now;
     if (frame_start) s2_load_present(now - frame_start);
     void_crash_marker_present();
     if (frame_start) {
-        if (d->frame == 2) void_perf_hint_start((int32_t)gettid(), (int32_t)d3d_rt_render_tid(), frame_budget_ns());
+        int32_t rt_tid = (int32_t)d3d_rt_render_tid();
+        if (!perf_hint_started && d->frame >= 2 && (rt_tid > 0 || d->frame >= 16)) {
+            perf_hint_started = 1;
+            void_perf_hint_start((int32_t)gettid(), rt_tid, frame_budget_ns());
+        }
         void_perf_hint_report((int64_t)(now - frame_start), frame_budget_ns());
     }
     d3d_rt_sync_state(d);

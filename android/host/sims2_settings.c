@@ -31,6 +31,7 @@
 static _Atomic int ui_scale = 300;
 static int adaptive_ui;
 static _Atomic int fps_limit = 60;
+static _Atomic int sim_fast_forward;
 static int render_scale = 100;
 static int ui_fsr,render_aa,render_upscaler;
 static _Atomic int render_msaa;
@@ -122,6 +123,11 @@ int s2_ui_fsr(void) { return ui_fsr; }
 int s2_render_aa(void) { return render_aa; }
 int s2_render_msaa(void) { return render_msaa; }
 int s2_render_upscaler(void) { return render_upscaler; }
+int s2_sim_fast_forward(void) { return atomic_load_explicit(&sim_fast_forward, memory_order_relaxed); }
+void s2_set_sim_fast_forward(int active)
+{
+    atomic_store_explicit(&sim_fast_forward, active ? 1 : 0, memory_order_relaxed);
+}
 unsigned s2_touch_context(void)
 {
 #ifdef VOID_HAS_CASTAWAY
@@ -1808,8 +1814,9 @@ void s2_settings_init(const char *data_dir, int screen_w, int screen_h)
     if (xml_value(text, "s2RenderMSAA") < 0)
         render_msaa=msaa && !strcmp(msaa,"4")?4:msaa && !strcmp(msaa,"2")?2:0;
     const char *upscaler=getenv("PORT_OPTION_RENDER_UPSCALER");
-    /* "3" was FSR 3.1 (removed: too slow on phones); a profile that chose it keeps an upscaler, FSR 1 */
-    render_upscaler=upscaler && (!strcmp(upscaler,"1") || !strcmp(upscaler,"3"))?1:0;
+    /* "3" was FSR 3.1 (removed: too slow on phones); a profile that chose it keeps an upscaler, FSR 1.
+     * "2" is CAS (Contrast Adaptive Sharpening); "4" is NIS (NVIDIA Image Scaling). */
+    render_upscaler=!upscaler?0:(!strcmp(upscaler,"1")||!strcmp(upscaler,"3"))?1:!strcmp(upscaler,"2")?2:!strcmp(upscaler,"4")?4:0;
     void_log("[settings] launcher resolution %d%%, UI FSR1 %d, FXAA %d, render upscaler %d",percent,ui_fsr,render_aa,render_upscaler);
     const char *ui_override = getenv("S2_UI_SCALE"), *fps_override = getenv("S2_FPS_LIMIT"),
                *render_override = getenv("S2_RENDER_SCALE");

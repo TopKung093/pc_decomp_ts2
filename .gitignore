@@ -9,6 +9,11 @@
 !/requirements.txt
 !/port.example.json
 
+!/.github/
+/.github/**
+!/.github/**/
+!/.github/workflows/*.yml
+
 !/android/
 /android/**
 !/android/**/

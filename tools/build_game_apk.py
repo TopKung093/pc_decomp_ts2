@@ -32,13 +32,69 @@ import tempfile
 import zipfile
 
 
+def _default_sdk():
+    for var in ("ANDROID_SDK", "ANDROID_SDK_ROOT", "ANDROID_HOME"):
+        if os.environ.get(var):
+            return Path(os.environ[var])
+    if os.environ.get("LOCALAPPDATA"):
+        return Path(os.environ["LOCALAPPDATA"]) / "Android/Sdk"
+    return Path.home() / "Android/Sdk"
+
+
+def _find_build_tools(sdk):
+    preferred = sdk / "build-tools/37.0.0"
+    if preferred.is_dir():
+        return preferred
+    candidates = sorted((sdk / "build-tools").glob("*"), key=lambda p: p.name) if (sdk / "build-tools").is_dir() else []
+    for candidate in reversed(candidates):
+        if candidate.is_dir():
+            return candidate
+    return preferred
+
+
+def _find_android_jar(sdk):
+    for rel in ("platforms/android-37.2/android.jar", "platforms/android-37.0/android.jar", "platforms/android-37/android.jar"):
+        jar = sdk / rel
+        if jar.is_file():
+            return jar
+    if (sdk / "platforms").is_dir():
+        jars = sorted((sdk / "platforms").glob("android-37*/android.jar"))
+        if jars:
+            return jars[-1]
+        jars = sorted((sdk / "platforms").glob("android-*/android.jar"))
+        if jars:
+            return jars[-1]
+    return sdk / "platforms/android-37.2/android.jar"
+
+
+def _host_env(ndk):
+    import platform
+    system = platform.system().lower()
+    if system == "windows":
+        return "windows-x86_64", ".exe", ".bat"
+    if system == "darwin":
+        for tag in ("darwin-x86_64", "darwin-arm64"):
+            if (ndk / "toolchains/llvm/prebuilt" / tag).is_dir():
+                return tag, "", ""
+        return "darwin-x86_64", "", ""
+    return "linux-x86_64", "", ""
+
+
+def _default_java_home():
+    if os.environ.get("JAVA_HOME"):
+        return Path(os.environ["JAVA_HOME"])
+    javac = shutil.which("javac")
+    if javac:
+        return Path(javac).resolve().parent.parent
+    return Path(r"C:\Portable\jdk-24.0.1")
+
+
 ROOT = Path(__file__).resolve().parents[1]
-SDK = Path(os.environ.get("ANDROID_SDK", str(Path(os.environ["LOCALAPPDATA"]) / "Android/Sdk")))
-TOOLS = SDK / "build-tools/37.0.0"
-ANDROID_JAR = SDK / "platforms/android-37.2/android.jar"
-JAVA_HOME = Path(os.environ.get("JAVA_HOME", r"C:\Portable\jdk-24.0.1"))
+SDK = _default_sdk()
+TOOLS = _find_build_tools(SDK)
+ANDROID_JAR = _find_android_jar(SDK)
+JAVA_HOME = _default_java_home()
 OUT = ROOT / "build/android-game"
-ADB = SDK / "platform-tools/adb.exe"
 PACKAGE = "org.sims2.port"
 
 
@@ -60,7 +116,9 @@ def run(*args, **kwargs):
 XZ_EMBEDDED = ROOT / "reference/xz-embedded"   # dependencies.json (0BSD)
 NATIVE_XZ = ROOT / "build/native-xz"
 CHUNK = 128 << 20   # NativeLibrary.java / android/unpack/unpack.c take it from assets/native/index.txt
-NDK = Path(os.environ.get("ANDROID_NDK", str(SDK / "ndk/27.2.12479018")))
+NDK = Path(os.environ.get("ANDROID_NDK", os.environ.get("ANDROID_NDK_HOME", str(SDK / "ndk/27.2.12479018"))))
+HOST_TAG, EXE, BAT = _host_env(NDK)
+ADB = SDK / ("platform-tools/adb" + EXE)
 
 
 def xz_tool():
@@ -77,7 +135,7 @@ def xz_tool():
 
 def strip_library(library, output):
     """Strip only the packaged copy; retain the build-id and host symbol file."""
-    tool = NDK / "toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-objcopy.exe"
+    tool = NDK / "toolchains/llvm/prebuilt" / HOST_TAG / ("bin/llvm-objcopy" + EXE)
     run(tool, "--strip-all", library, output)
     print(f"native: {library} -> {output.stat().st_size} bytes stripped "
           f"(from {library.stat().st_size})")
@@ -188,7 +246,7 @@ def build_unpacker(abi="arm64"):
         target, define, page = "armv7a-linux-androideabi26", "XZ_DEC_ARMTHUMB", "4096"
     else:
         target, define, page = "aarch64-linux-android26", "XZ_DEC_ARM64", "16384"
-    run(NDK / "toolchains/llvm/prebuilt/windows-x86_64/bin/clang.exe", "--target=" + target, "-O2",
+    run(NDK / "toolchains/llvm/prebuilt" / HOST_TAG / ("bin/clang" + EXE), "--target=" + target, "-O2",
         "-std=gnu11", "-fPIC", "-shared", "-Wall", "-Wextra", "-D" + define, "-DXZ_USE_CRC64", "-DXZ_DEC_SINGLE",
         "-I" + str(XZ_EMBEDDED / "linux/include/linux"), "-I" + str(XZ_EMBEDDED / "userspace"),
         "-ffile-prefix-map=" + str(ROOT) + "=.",
@@ -277,6 +335,10 @@ def main():
     parser.add_argument("--install", action="store_true")
     parser.add_argument("--serial", default=os.environ.get("S2_SERIAL"))
     parser.add_argument("--skip-native", action="store_true")
+    parser.add_argument("--skip-overlay", action="store_true",
+                        help="Skip PC game-data overlay generation when S2_GAME_DATA is unavailable")
+    parser.add_argument("--skip-vulkan-drivers", action="store_true",
+                        help="Skip optional bundled Turnip/PanVK Vulkan drivers (uses system Vulkan)")
     parser.add_argument("--low-memory", action="store_true", help="One build job; stream engine compression sequentially with a 16 MiB dictionary")
     parser.add_argument("--java-only", action="store_true", help="no native library in the APK (see --push-lib)")
     parser.add_argument("--push-lib", action="store_true",
@@ -318,9 +380,13 @@ def main():
         if source.resolve().is_relative_to(output_root):
             parser.error(f"APK output would remove input: {source}")
     if not args.skip_native:
+        jobs = "1" if args.low_memory else str(max(1, os.cpu_count() or 4))
         for target in abis:
-            subprocess.run([sys.executable, str(ROOT / "tools/build_android.py"), "--shared", "--jobs", "1" if args.low_memory else "12",
-                            "--abi", target, *(["--no-castaway"] if args.no_castaway else [])], check=True)
+            cmd = [sys.executable, str(ROOT / "tools/build_android.py"), "--shared", "--jobs", jobs,
+                   "--abi", target, *(["--no-castaway"] if args.no_castaway else [])]
+            if target == "arm64":
+                cmd.extend(("--lto", "--output", str(ROOT / "build/arm64")))
+            subprocess.run(cmd, check=True)
     if not args.java_only or args.push_lib:
         for target, library in libraries.items():
             if not library.is_file():
@@ -384,20 +450,36 @@ def main():
     prepared = port_launcher.prepare(spec_path, manifest, OUT / "launcher")
     assets = OUT / "assets"
     shutil.copytree(prepared["assets"], assets)
-    overlay_args = [sys.executable, str(ROOT / "tools/build_overlay.py")]
+    game_data_dir = Path(os.environ.get("S2_GAME_DATA", r"C:\Games\The Sims 2 Legacy"))
     castaway_overlay = OUT / "overlay-castaway"
-    if with_castaway:
-        overlay_args.extend(("--castaway", "--castaway-out", str(castaway_overlay)))
-    subprocess.run(overlay_args, check=True)
+    if not args.skip_overlay and game_data_dir.is_dir():
+        overlay_args = [sys.executable, str(ROOT / "tools/build_overlay.py")]
+        if with_castaway:
+            overlay_args.extend(("--castaway", "--castaway-out", str(castaway_overlay)))
+        subprocess.run(overlay_args, check=True)
+    elif not args.skip_overlay:
+        print(f"overlay: {game_data_dir} not found; packaging PE images from original/ only (set S2_GAME_DATA for full overlay)")
     # The native renderers' shader library (tools/build_shaderlib.py; none without captured shaders:
     # the renderers then translate every shader on the device, as they do for mods).
     subprocess.run([sys.executable, str(ROOT / "tools/build_shaderlib.py"), "build"], check=True)
     shader_library = ROOT / "generated/shaders/s2r_shaderlib.bin"
     runtime = assets / "runtime.zip"
     with zipfile.ZipFile(runtime, "w", zipfile.ZIP_DEFLATED) as archive:
-        for path in sorted((ROOT / "build/overlay").rglob("*")):
-            if path.is_file():
-                archive.write(path, "overlay/" + path.relative_to(ROOT / "build/overlay").as_posix())
+        overlay_dir = ROOT / "build/overlay"
+        wrote_pe = False
+        if overlay_dir.is_dir():
+            for path in sorted(overlay_dir.rglob("*")):
+                if path.is_file():
+                    rel = "overlay/" + path.relative_to(overlay_dir).as_posix()
+                    archive.write(path, rel)
+                    if path.name in ("Sims2EP9.exe", "ijl15.dll"):
+                        wrote_pe = True
+        if not wrote_pe:
+            for name, arc in (("Sims2EP9.exe", "overlay/EP9/TSBin/Sims2EP9.exe"),
+                              ("ijl15.dll", "overlay/EP9/TSBin/ijl15.dll")):
+                candidate = ROOT / "original" / name
+                if candidate.is_file():
+                    archive.write(candidate, arc)
         if shader_library.is_file():
             archive.write(shader_library, "shaders/s2r_shaderlib.bin")
         if with_castaway:
@@ -426,25 +508,27 @@ def main():
     shutil.copyfile(ROOT / "reference/astcenc/LICENSE.txt", assets / "licenses/astcenc.txt")
     shutil.copyfile(ROOT / "reference/etcpak/LICENSE.txt", assets / "licenses/etcpak.txt")
     shutil.copyfile(XZ_EMBEDDED / "COPYING", assets / "licenses/xz-embedded.txt")
-    if "arm64" in abis:
+    if "arm64" in abis and not args.skip_vulkan_drivers and (VULKAN_RUNTIME.is_dir() or panvk_reference() is not None):
         drivers, driver_licenses = vulkan_drivers()
         for path, name in driver_licenses:
             shutil.copyfile(path, assets / "licenses" / name)
     else:
+        if "arm64" in abis and not args.skip_vulkan_drivers:
+            print(f"vulkan: optional bundled drivers not found at {VULKAN_RUNTIME}; APK will use system Vulkan driver")
         drivers = []
-    run(TOOLS / "aapt2.exe", "compile", "--dir", ROOT / "android/app/res", "-o", OUT / "resources.zip")
-    run(TOOLS / "aapt2.exe", "link", "-I", ANDROID_JAR, "--manifest", prepared["manifest"],
+    run(TOOLS / ("aapt2" + EXE), "compile", "--dir", ROOT / "android/app/res", "-o", OUT / "resources.zip")
+    run(TOOLS / ("aapt2" + EXE), "link", "-I", ANDROID_JAR, "--manifest", prepared["manifest"],
         "--java", OUT / "generated", "-A", assets, "-o", OUT / "base.apk", OUT / "resources.zip")
     sources = sorted((ROOT / "android/app/src").rglob("*.java")) + [Path(p) for p in prepared["sources"]]
     if not with_castaway:
         sources = [p for p in sources if p.name != "CastawayActivity.java"]
     sources += sorted((OUT / "generated").rglob("*.java"))
-    run(JAVA_HOME / "bin/javac.exe", "--release", "8", "-cp", ANDROID_JAR, "-d", OUT / "classes", *sources)
+    run(JAVA_HOME / ("bin/javac" + EXE), "--release", "8", "-cp", ANDROID_JAR, "-d", OUT / "classes", *sources)
     classes = sorted((OUT / "classes").rglob("*.class"))
     # cmd.exe limits d8.bat to 8191 characters; the launcher's class list exceeds it.
     inputs = OUT / "d8-inputs.txt"
     inputs.write_text("".join(f"{path}\n" for path in classes), encoding="utf-8")
-    run(TOOLS / "d8.bat", "--lib", ANDROID_JAR, "--min-api", "26", "--output", OUT / "dex", "@" + str(inputs), shell=False)
+    run(TOOLS / ("d8" + BAT), "--lib", ANDROID_JAR, "--min-api", "26", "--output", OUT / "dex", "@" + str(inputs), shell=False)
     unsigned = OUT / "unsigned.apk"
     shutil.copy(OUT / "base.apk", unsigned)
     with zipfile.ZipFile(unsigned, "a", zipfile.ZIP_DEFLATED) as apk:
@@ -469,9 +553,9 @@ def main():
                 apk.write(packed, native + "/libsims2.so.xz", compress_type=zipfile.ZIP_STORED)
                 apk.writestr(native + "/index.txt", f"libsims2.so {size} {digest} {CHUNK} {sizes}\n")
     aligned = OUT / "aligned.apk"
-    run(TOOLS / "zipalign.exe", "-f", "-P", "16", "4", unsigned, aligned)
+    run(TOOLS / ("zipalign" + EXE), "-f", "-P", "16", "4", unsigned, aligned)
     apk = OUT / "sims2.apk"
-    run(TOOLS / "apksigner.bat", "sign", "--ks", keystore, "--ks-pass", "pass:android", "--key-pass", "pass:android",
+    run(TOOLS / ("apksigner" + BAT), "sign", "--ks", keystore, "--ks-pass", "pass:android", "--key-pass", "pass:android",
         "--out", apk, aligned)
     print(f"APK: {apk} ({apk.stat().st_size / 1e6:.1f} MB)")
     if args.install:

@@ -542,10 +542,10 @@ int main(void)
     assert(!s->asked.rate && s->asked.mode == AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
     assert(s->asked.sharing == AAUDIO_SHARING_MODE_SHARED && s->asked.format == AAUDIO_FORMAT_PCM_I16);
     assert(s->asked.channels == 2 && s->asked.usage == AAUDIO_USAGE_GAME && s->asked.content == AAUDIO_CONTENT_TYPE_MUSIC);
-    assert(s->asked.data && s->asked.error && s->size == 2 * dev_burst);
-    /* Low water: one burst and the 6 ms margin; high water one 10 ms tick above. */
-    assert(atomic_load(&low_water) == 544 && atomic_load(&high_water) == 1024);
-    assert(logged("output: low-latency (asked low-latency), 48000 Hz, burst 256, buffer 2048 -> 512 of 2048 frames"));
+    assert(s->asked.data && s->asked.error && s->size == 3 * dev_burst);
+    /* Low water: one burst and the 12 ms margin; high water one 10 ms tick above. */
+    assert(atomic_load(&low_water) == 832 && atomic_load(&high_water) == 1312);
+    assert(logged("output: low-latency (asked low-latency), 48000 Hz, burst 256, buffer 2048 -> 768 of 2048 frames"));
     void_audio_close();
     assert(close_count == 1 && !running && !atomic_load(&active) && !void_audio_want());
     /* A rate the mixer does not support: the probe goes, the stream asks for 48 kHz. */

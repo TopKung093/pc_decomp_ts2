@@ -87,6 +87,7 @@ static const s2tc_entry *map_index(size_t bytes)
     size_t lead = (size_t)(header.index_offset - base);
     void *map = mmap(NULL, lead + bytes, PROT_READ, MAP_SHARED, fd, (off_t)base);
     if (map == MAP_FAILED) return NULL;
+    madvise(map, lead + bytes, MADV_WILLNEED);
     index_map = map;
     index_map_bytes = lead + bytes;
     return (const s2tc_entry *)((const uint8_t *)map + lead);

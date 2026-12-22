@@ -15,14 +15,14 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from build_android import MIN_API as API, CLANG  # noqa: E402
+from build_android import MIN_API as API, CLANG, CLANGXX  # noqa: E402
 TARGET = f"aarch64-linux-android{API}"   # the APK's minSdkVersion; thread_local is emulated below API 29
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "build/arm64-texconv"
 LIBRARY = OUT / "libs2texconv.so"
 PROGRAM = OUT / "s2texconv"
-CXX = CLANG.with_name("clang++.exe")
+CXX = CLANGXX
 ASTC = ["-DASTCENC_NEON=1", "-DASTCENC_SVE=0", "-DASTCENC_SSE=0", "-DASTCENC_AVX=0", "-DASTCENC_POPCNT=0", "-DASTCENC_F16C=0"]
 PAGE = "16384"
 NO_ASTC = False

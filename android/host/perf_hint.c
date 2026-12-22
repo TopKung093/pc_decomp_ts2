@@ -16,14 +16,26 @@ typedef struct APerformanceHintSession APerformanceHintSession;
 static APerformanceHintSession *session;
 static int (*update_target)(APerformanceHintSession *, int64_t);
 static int (*report_actual)(APerformanceHintSession *, int64_t);
+static int (*set_threads)(APerformanceHintSession *, const int32_t *, size_t);
 static int64_t target_ns;
+static int has_render_tid;
 static int tried;
 
 void void_perf_hint_start(int32_t game_tid, int32_t render_tid, int64_t target)
 {
+    if (session) {
+        if (!has_render_tid && render_tid > 0 && set_threads) {
+            int32_t tids[2] = { game_tid, render_tid };
+            if (set_threads(session, tids, 2) == 0) {
+                has_render_tid = 1;
+                void_log("[hint] ADPF session updated with render thread %d", render_tid);
+            }
+        }
+        return;
+    }
     if (tried++) return;
     const char *option = getenv("PORT_OPTION_ADPF");
-    if (!option || (strcmp(option, "1") && strcmp(option, "true"))) {
+    if (option && (!strcmp(option, "0") || !strcmp(option, "false"))) {
         void_log("[hint] performance hints off (launcher option)"); return;
     }
     const char *env = getenv("S2_PERF_HINT");
@@ -36,11 +48,13 @@ void void_perf_hint_start(int32_t game_tid, int32_t render_tid, int64_t target)
             "APerformanceHint_createSession");
     update_target = (int (*)(APerformanceHintSession *, int64_t))dlsym(lib, "APerformanceHint_updateTargetWorkDuration");
     report_actual = (int (*)(APerformanceHintSession *, int64_t))dlsym(lib, "APerformanceHint_reportActualWorkDuration");
+    set_threads = (int (*)(APerformanceHintSession *, const int32_t *, size_t))dlsym(lib, "APerformanceHint_setThreads");
     if (!get_manager || !create || !update_target || !report_actual) { void_log("[hint] no performance hints here"); return; }
     APerformanceHintManager *manager = get_manager();
     if (!manager) { void_log("[hint] no performance hint manager"); return; }
     int32_t tids[2] = { game_tid, render_tid };
     session = create(manager, tids, render_tid > 0 ? 2 : 1, target);
+    has_render_tid = render_tid > 0;
     target_ns = target;
     void_log("[hint] performance hint session %s (threads %d, %d; target %.2f ms)", session ? "open" : "refused", game_tid,
         render_tid, (double)target / 1e6);

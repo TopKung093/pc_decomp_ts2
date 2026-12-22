@@ -1666,6 +1666,14 @@
         {
           "value": "1",
           "title": "FSR 1"
+        },
+        {
+          "value": "2",
+          "title": "CAS"
+        },
+        {
+          "value": "4",
+          "title": "NIS"
         }
       ]
     },

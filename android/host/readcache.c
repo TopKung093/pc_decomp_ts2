@@ -52,7 +52,7 @@
 #define RC_SHIFT 15u
 #define RC_BLOCK (1u << RC_SHIFT)                /* 32 KB */
 #ifndef RC_SLOTS                                 /* (tests shrink it) */
-#define RC_SLOTS 1024u                           /* 32 MB */
+#define RC_SLOTS 2048u                           /* 64 MB */
 #endif
 #define RC_INDEX (RC_SLOTS * 2u)
 #define RC_GENS 4096u

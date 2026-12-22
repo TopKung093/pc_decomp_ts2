@@ -3414,7 +3414,8 @@ static vk_tex *run_filters(vk_tex *input, uint32_t w, uint32_t h)
         VkRect2D sc = { { 0, 0 }, { w, h } };
         vkCmdSetViewport(cb, 0, 1, &vp);
         vkCmdSetScissor(cb, 0, 1, &sc);
-        float push[4] = { (float)w, (float)h, 0.757858283f, 0.0f };   /* RCAS: FsrRcasCon(0.4), d3d9_filter.c's */
+        float sharp = which == S2R_FILTER_CAS ? 0.65f : which == S2R_FILTER_NIS ? 0.50f : 0.757858283f;
+        float push[4] = { (float)w, (float)h, sharp, 0.0f };   /* RCAS: FsrRcasCon(0.4); CAS/NIS normalized [0..1] */
         vkCmdPushConstants(cb, V.filter_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, push);
         vkCmdDraw(cb, 4, 1, 0, 0);
         vkCmdEndRenderPass(cb);

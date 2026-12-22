@@ -179,11 +179,21 @@ static void leave_game_cores(void)
     long n = sysconf(_SC_NPROCESSORS_CONF);
     if (n <= 0 || n > CPU_SETSIZE) { void_log("[rt] render thread on inherited CPUs (policy %s, CPU count unknown)", policies[policy]); return; }
     long capacity[CPU_SETSIZE];
+    int has_capacity = 1;
     for (int i = 0; i < n; ++i) {
         char path[96];
         snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpu_capacity", i);
         FILE *f = fopen(path, "r"); capacity[i] = 0;
         if (f) { if (fscanf(f, "%ld", &capacity[i]) != 1) capacity[i] = 0; fclose(f); }
+        if (capacity[i] <= 0) has_capacity = 0;
+    }
+    if (!has_capacity) {
+        for (int i = 0; i < n; ++i) {
+            char path[96];
+            snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", i);
+            FILE *f = fopen(path, "r"); capacity[i] = 0;
+            if (f) { if (fscanf(f, "%ld", &capacity[i]) != 1) capacity[i] = 0; fclose(f); }
+        }
     }
     cpu_set_t mine;
     int selected = d3d_rt_select_cores(capacity, (int)n, policy, &mine);

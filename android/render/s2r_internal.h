@@ -341,7 +341,7 @@ typedef struct s2r_port_block { float flip[4], alpha[4], fog_color[4], vpos[4], 
 void s2r_port_block_fill(s2r_device *d, const s2r_draw *draw, float target_scale, uint32_t target_h, s2r_port_block *p);
 
 /* s2r_filter.c: the present's scene filters and UI FSR 1 as GLSL for both backends */
-enum { S2R_FILTER_EASU, S2R_FILTER_RCAS, S2R_FILTER_FXAA, S2R_FILTER_LINEAR, S2R_FILTER_COPY, S2R_FILTER_COUNT };
+enum { S2R_FILTER_EASU, S2R_FILTER_RCAS, S2R_FILTER_CAS, S2R_FILTER_NIS, S2R_FILTER_FXAA, S2R_FILTER_LINEAR, S2R_FILTER_COPY, S2R_FILTER_COUNT };
 const char *s2r_filter_vertex(int vulkan);
 char *s2r_filter_fragment(int which, int vulkan);          /* malloc'ed */
 const char *s2r_filter_name(int which);

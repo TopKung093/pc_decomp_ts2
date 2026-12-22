@@ -1974,6 +1974,7 @@ static void pace_frame(void)
 {
     static uint64_t next_ns;
     int fps = s2_fps_limit();
+    if (s2_sim_fast_forward() && (fps <= 0 || fps > 30)) fps = 30;
     if (fps <= 0) { next_ns = 0; return; }
     uint64_t period = 1000000000ull / (uint64_t)fps, now = void_monotonic_ns();
     if (next_ns > now) {

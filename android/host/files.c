@@ -3027,6 +3027,11 @@ WINAPI_EXPORT(K32, MapViewOfFile, 5)
         }
         uint32_t va = void_vm_alloc(0, (uint32_t)size, 0x3000u, 0x04u);
         if (!va) return 0;
+        {
+            size_t ahead = (size_t)size;
+            if (ahead > (64u << 20)) ahead = (64u << 20);
+            posix_fadvise(m->fd, (off_t)offset, (off_t)ahead, POSIX_FADV_WILLNEED);
+        }
         void_blocking_begin();
         ssize_t got = package_direct_pread(m->fd, GPTR(va), (size_t)size, (off_t)offset);
         void_blocking_end();

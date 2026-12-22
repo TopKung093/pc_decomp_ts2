@@ -195,7 +195,8 @@ void sub_A00EA0DD(void)
     uint32_t sp = g_esp;
     void_log("[snd] service thread %u mixes on the output's demand", void_thread_id());
     while (MEM8(SND_THREAD_RUN)) {
-        if (!void_audio_wait(20)) continue;
+        /* Shorter fallback wake while fast-forwarding keeps the wider FIFO topped off. */
+        if (!void_audio_wait(16)) continue;
         uint32_t hook = MEM32(SND_SERVICE_PRE);
         if (hook) void_call_guest(hook, 0, NULL, 0);
         void_object *lock = void_handle_get(MEM32(SND_LOCK), VOID_OBJ_MUTEX);

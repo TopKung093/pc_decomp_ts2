@@ -1,0 +1,152 @@
+name: Build Android APK (ARM64)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+env:
+  ANDROID_SDK_ROOT: ${{ runner.temp }}/android-sdk
+  ANDROID_SDK: ${{ runner.temp }}/android-sdk
+  ANDROID_NDK: ${{ runner.temp }}/android-sdk/ndk/27.2.12479018
+  PORT_LAUNCHER: android/launcher
+
+jobs:
+  build-arm64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install system packages (xz-utils)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xz-utils unzip curl
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: 'pip'
+
+      - name: Install Python dependencies and gdown
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install -r requirements.txt gdown
+
+      - name: Set up JDK 24
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '24'
+
+      - name: Cache Android SDK & NDK
+        id: cache-sdk
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/android-sdk
+          key: android-sdk-37-ndk-27.2.12479018-${{ runner.os }}
+
+      - name: Install Android SDK 37 & NDK 27.2.12479018
+        run: |
+          mkdir -p "$ANDROID_SDK/cmdline-tools"
+          if [ ! -x "$ANDROID_SDK/cmdline-tools/latest/bin/sdkmanager" ]; then
+            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o /tmp/cmdline-tools.zip
+            unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-tools
+            mv /tmp/cmdline-tools/cmdline-tools "$ANDROID_SDK/cmdline-tools/latest"
+            rm -rf /tmp/cmdline-tools /tmp/cmdline-tools.zip
+          fi
+          SDKM="$ANDROID_SDK/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --sdk_root="$ANDROID_SDK" --licenses > /dev/null || true
+          "$SDKM" --sdk_root="$ANDROID_SDK" \
+            "platform-tools" \
+            "build-tools;37.0.0" \
+            "ndk;27.2.12479018"
+          # Support platforms;android-37.2 or fallback to platforms;android-37
+          "$SDKM" --sdk_root="$ANDROID_SDK" "platforms;android-37.2" || \
+            "$SDKM" --sdk_root="$ANDROID_SDK" "platforms;android-37"
+
+      - name: Configure port.json and download PC binaries via gdown
+        env:
+          SIMS2_EXE_URL: ${{ secrets.SIMS2_EXE_URL }}
+          IJL15_DLL_URL: ${{ secrets.IJL15_DLL_URL }}
+        run: |
+          if [ -z "$SIMS2_EXE_URL" ] || [ -z "$IJL15_DLL_URL" ]; then
+            echo "::error::Repository secrets SIMS2_EXE_URL and IJL15_DLL_URL must be configured."
+            exit 1
+          fi
+          cp port.example.json port.json
+          mkdir -p original
+          gdown --fuzzy "$SIMS2_EXE_URL" -O original/Sims2EP9.exe
+          gdown --fuzzy "$IJL15_DLL_URL" -O original/ijl15.dll
+          echo "7b65c2e8cb3100368d3e10db422768d99ef07169a7cee3aa30e6908aefd0ea88  original/Sims2EP9.exe" | sha256sum -c -
+          echo "41d37bfb0a39017497e0aa373dc01f71ac9c5046c75f7cd269bee52112a5f3a1  original/ijl15.dll" | sha256sum -c -
+
+      - name: Prepare dependencies
+        run: python3 -X utf8 -B tools/prepare_dependencies.py
+
+      - name: Ensure Android debug signing keystore
+        run: |
+          mkdir -p build/android
+          if [ ! -f build/android/debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore build/android/debug.keystore \
+              -storepass android -keypass android \
+              -alias androiddebugkey \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Cache lifted C sources and ARM64 build objects
+        uses: actions/cache@v4
+        with:
+          path: |
+            generated
+            build/arm64/obj
+            build/arm64/thinlto-cache
+          key: sims2-arm64-lto-${{ hashFiles('tools/build_android.py', 'tools/lift_sims2.py', 'android/host/**', 'android/render/**') }}
+          restore-keys: |
+            sims2-arm64-lto-
+
+      - name: Lift x86 binaries to C
+        run: |
+          if [ ! -f generated/sims2-x86/report.json ] || [ ! -f generated/ijl15-x86/report.json ]; then
+            python3 -X utf8 -B tools/lift_sims2.py --jobs "$(nproc)"
+          else
+            echo "Reusing cached lifted sources."
+          fi
+
+      - name: Build ARM64 native engine (-O3 -flto=thin)
+        run: |
+          python3 -X utf8 -B tools/build_android.py \
+            --abi arm64 \
+            --shared \
+            --lto \
+            --no-castaway \
+            --output build/arm64 \
+            --jobs "$(nproc)"
+
+      - name: Package ARM64 APK
+        run: |
+          python3 -X utf8 -B tools/build_game_apk.py \
+            --abi arm64 \
+            --skip-native \
+            --no-castaway
+          COMMIT=$(git rev-parse --short=8 HEAD)
+          OUT_APK="build/android-game/sims2-arm64-d9200p-${COMMIT}.apk"
+          cp build/android-game/sims2.apk "$OUT_APK"
+          sha256sum "$OUT_APK" | tee "${OUT_APK}.sha256"
+
+      - name: Upload ARM64 APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sims2-arm64-apk
+          path: |
+            build/android-game/sims2-arm64-d9200p-*.apk
+            build/android-game/sims2-arm64-d9200p-*.apk.sha256
+          if-no-files-found: error
+          retention-days: 30

@@ -53,11 +53,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import build_android as B  # noqa: E402  (the builtins' texts, the MojoShader switches)
 
-SDK = Path(os.environ.get("ANDROID_SDK", str(Path(os.environ["LOCALAPPDATA"]) / "Android/Sdk")))
-NDK = SDK / "ndk/27.2.12479018"
-GLSLC = NDK / "shader-tools/windows-x86_64/glslc.exe"
-CLANG_CL = NDK / "toolchains/llvm/prebuilt/windows-x86_64/bin/clang-cl.exe"
-ADB = SDK / "platform-tools/adb.exe"
+SDK = B._default_sdk()
+NDK = Path(os.environ.get("ANDROID_NDK", os.environ.get("ANDROID_NDK_HOME", str(SDK / "ndk/27.2.12479018"))))
+GLSLC = NDK / "shader-tools" / B.HOST_TAG / ("glslc" + B.EXE)
+CLANG_CL = B.TOOLCHAIN / ("bin/clang-cl" + B.EXE)
+ADB = SDK / ("platform-tools/adb" + B.EXE)
 CAPTURE = ROOT / "generated/shaders/capture"
 OUT_DIR = ROOT / "generated/shaders"
 LIBRARY = OUT_DIR / "s2r_shaderlib.bin"

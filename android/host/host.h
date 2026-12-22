@@ -415,6 +415,8 @@ uint32_t void_audio_region(uint32_t *guest, uint32_t frames);   /* contiguous ro
 void void_audio_commit(uint32_t frames);         /* publish PCM written to the region */
 uint32_t void_audio_pending_ms(void);            /* rendered audio not yet heard */
 void void_audio_wake(void);
+/* Widen the FIFO margin slightly during 2x/3x fast-forward simulation bursts. */
+void void_audio_set_fast_forward(int active);
 /* The producer waited `ns` for a lock that guest thread `owner` held (0: free). */
 void void_audio_blocked_by(uint32_t owner, uint64_t ns);
 /* The producer stops rendering: FIFO underruns until it commits again are not its lateness. */

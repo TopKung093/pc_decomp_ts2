@@ -2,10 +2,11 @@
 #include "d3d9_internal.h"
 #include "sims2_settings.h"
 #include "d3d9_filter.h"
+#include "upscalers.h"
 
 typedef struct { GLuint texture; int width,height; } filter_target;
 static filter_target targets[3];
-static GLuint programs[6],framebuffer,sampler,filter_vao;
+static GLuint programs[7],framebuffer,sampler,filter_vao;
 static unsigned failed;
 static const char vertex[]="void main(){vec2 p=vec2(gl_VertexID&1,gl_VertexID>>1);gl_Position=vec4(p*2.0-1.0,0,1);}";
 static const char common[]="precision highp float;precision highp int;\n"
@@ -27,9 +28,11 @@ static GLuint program(unsigned kind)
     const char *body=kind==0?"void main(){color=texture(image,gl_FragCoord.xy/target);}":
         kind==1?"void main(){color=FsrEasuH(gl_FragCoord.xy*vec2(textureSize(image,0))/target);color.a=1.0;}":
         kind==2?"void main(){color=FsrRcasH(.757858283);color.a=1.0;}":kind==3?d3d_fxaa_glsl:
+        kind==4?"void main(){color=vpCas(0.65);}":kind==6?"void main(){color=vpNis(0.50);}":
         "uniform highp vec2 origin;void main(){vec2 uv=(gl_FragCoord.xy-origin)/target;color=vec4(texture(image,vec2(uv.x,1.0-uv.y)).rgb,1.0);}";
     const char *version=kind==5?"#version 300 es\n":"#version 310 es\n";
-    const char *fragment[]={version,common,kind==1?fsr1_easu_glsl:kind==2?fsr1_rcas_glsl:"",body};
+    const char *lib=kind==1?fsr1_easu_glsl:kind==2?fsr1_rcas_glsl:kind==4?upscaler_cas_glsl:kind==6?upscaler_nis_glsl:"";
+    const char *fragment[]={version,common,lib,body};
     const char *v[]={version,vertex};GLuint vs=shader(GL_VERTEX_SHADER,v,2),fs=shader(GL_FRAGMENT_SHADER,fragment,4),p=0;
     if(vs&&fs){p=glCreateProgram();glAttachShader(p,vs);glAttachShader(p,fs);glLinkProgram(p);GLint ok=0;glGetProgramiv(p,GL_LINK_STATUS,&ok);
         if(!ok){char log[2048];glGetProgramInfoLog(p,sizeof log,NULL,log);void_log("[filter] link failed: %s",log);d3d_gl_delete_program(p);p=0;}}
@@ -91,9 +94,10 @@ GLuint d3d_filter_present(GLuint input,int width,int height,int output_width,int
     if(!framebuffer)glGenFramebuffers(1,&framebuffer);
     filter_setup();
     GLuint result=0;
-    if(draw(input,targets,output_width,output_height,upscale?1:0)){
+    unsigned first=upscale==1?1:upscale==2?4:upscale==4?6:0;
+    if(draw(input,targets,output_width,output_height,first)){
         result=targets[0].texture;
-        if(upscale&&draw(result,targets+1,output_width,output_height,2))result=targets[1].texture;
+        if(upscale==1&&draw(result,targets+1,output_width,output_height,2))result=targets[1].texture;
     }
     if(result&&aa&&draw(result,targets+2,output_width,output_height,3))result=targets[2].texture;
     return result;

@@ -8,6 +8,7 @@
 #define VOID_MEM_DIAG_IMPL 1
 #include "host.h"
 #include <errno.h>
+#include <fcntl.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
@@ -715,6 +716,12 @@ uint32_t void_vm_map_file(int fd, uint64_t offset, uint32_t size, int writable, 
         return 0;
     }
     alloc_file_backed[base >> 16] = 1;
+    if (!writable) {
+        size_t ahead = (size_t)span;
+        if (ahead > (64u << 20)) ahead = (64u << 20);
+        madvise(host, ahead, MADV_WILLNEED);
+        posix_fadvise(fd, (off_t)offset, (off_t)ahead, POSIX_FADV_WILLNEED);
+    }
     set_pages(base >> 12, span >> 12, ST_COMMIT, (uint16_t)(writable ? PAGE_READWRITE_ : PAGE_READONLY_), base >> 12);
     if (host_page > GUEST_PAGE) granule_used[base >> 16] = 2;
     pthread_mutex_unlock(&vm_lock);

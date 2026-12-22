@@ -2756,7 +2756,8 @@ static GLuint run_filters(GLuint input, const int *passes, int count, uint32_t w
         glUseProgram(prog);
         G.cur_program = prog;
         glUniform1i(G.filter_image_loc[passes[i]], 31);
-        glUniform4f(G.filter_param_loc[passes[i]], (float)w, (float)h, fsr1_rcas_sharpness(), 0.0f);
+        float sharp = passes[i] == S2R_FILTER_CAS ? 0.65f : passes[i] == S2R_FILTER_NIS ? 0.50f : fsr1_rcas_sharpness();
+        glUniform4f(G.filter_param_loc[passes[i]], (float)w, (float)h, sharp, 0.0f);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         if (s2r_tilesafe) glFinish();
         source = result = out;

@@ -94,8 +94,9 @@ static int sem_wait_monotonic(sem_t *sem, const struct timespec *deadline)
  * device underruns are the start's, not lateness to answer for. */
 #define START_GRACE_NS 200000000LL
 #define LOW_LATENCY_STALLS 2
-#define MARGIN_FIRST_MS 6u
-#define MARGIN_MAX_MS 250u                   /* the game's loading can keep the machine 200 ms */
+#define MARGIN_FIRST_MS 12u
+#define MARGIN_FF_EXTRA_MS 12u               /* extra cushion during 2x/3x fast-forward ticks */
+#define MARGIN_MAX_MS 320u                   /* heavy community lot loads can stall >200 ms */
 #define LATENCY_POLL_NS 100000000LL
 #define SUMMARY_NS 10000000000LL
 
@@ -284,6 +285,7 @@ static uint32_t burst_frames;                /* the stream's burst, a mixer tick
 /* The producer's answer time the low-water mark allows beyond a burst: what
  * it learns outlives the game's own close and reopen of its sound system. */
 static uint32_t margin_us = MARGIN_FIRST_MS * 1000u;
+static _Atomic int ff_active;                /* 1 while simulation runs at 2x/3x speed */
 static uint32_t seen_underruns, seen_underrun_frames;
 static uint32_t last_response_us;            /* the latest fill that answered a post */
 static int64_t null_anchor, summary_at;
@@ -312,7 +314,12 @@ static void set_watermarks(void)
 {
     uint32_t tick = out_rate / 100u / BLOCK * BLOCK;
     if (!tick) tick = BLOCK;
-    uint32_t margin = (uint32_t)((uint64_t)margin_us * out_rate / 1000000u);
+    uint32_t effective_margin_us = margin_us;
+    if (atomic_load_explicit(&ff_active, memory_order_relaxed)) {
+        uint64_t boosted = (uint64_t)effective_margin_us + MARGIN_FF_EXTRA_MS * 1000u;
+        effective_margin_us = boosted > MARGIN_MAX_MS * 1000u ? MARGIN_MAX_MS * 1000u : (uint32_t)boosted;
+    }
+    uint32_t margin = (uint32_t)((uint64_t)effective_margin_us * out_rate / 1000000u);
     uint32_t low = (burst_frames + margin + BLOCK - 1u) / BLOCK * BLOCK;
     uint32_t cap = FIFO_FRAMES - tick - BLOCK;
     if (low > cap) low = cap;
@@ -566,12 +573,12 @@ static void stream_open(int64_t now, uint64_t pause, AAudioStream *opened)
     stream = s;
     stream_low = low;
     stream_xruns = 0;
-    /* Two bursts in the low-latency mode; the normal mode's bursts are
-     * larger, and its queue keeps at least 20 ms. */
+    /* Three bursts in the low-latency mode for jitter headroom during 2x/3x
+     * fast-forward and transitions; the normal mode keeps at least 20 ms. */
     int32_t burst = AAudioStream_getFramesPerBurst(s), capacity = AAudioStream_getBufferCapacityInFrames(s);
     int32_t before = AAudioStream_getBufferSizeInFrames(s);
     if (burst > 0) {
-        int64_t target = 2LL * burst;
+        int64_t target = 3LL * burst;
         if (!low && target < (int64_t)out_rate / 50) target = ((int64_t)out_rate / 50 + burst - 1) / burst * burst;
         if (capacity > 0 && target > capacity) target = capacity;
         AAudioStream_setBufferSizeInFrames(s, (int32_t)target);
@@ -982,6 +989,13 @@ uint32_t void_audio_pending_ms(void)
 void void_audio_wake(void)
 {
     if (atomic_load(&demand_ready)) sem_post(&demand);
+}
+
+void void_audio_set_fast_forward(int active)
+{
+    int next = active ? 1 : 0;
+    if (atomic_exchange_explicit(&ff_active, next, memory_order_relaxed) != next && out_rate)
+        set_watermarks();
 }
 
 /* The game stops its mixer (to close the output, or for good): the silence
