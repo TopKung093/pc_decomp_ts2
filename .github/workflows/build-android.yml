@@ -13,9 +13,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
-      ANDROID_SDK_ROOT: ${{ runner.temp }}/android-sdk
-      ANDROID_SDK: ${{ runner.temp }}/android-sdk
-      ANDROID_NDK: ${{ runner.temp }}/android-sdk/ndk/27.2.12479018
+      ANDROID_SDK_ROOT: /tmp/android-sdk
+      ANDROID_SDK: /tmp/android-sdk
+      ANDROID_NDK: /tmp/android-sdk/ndk/27.2.12479018
 
     steps:
       - name: Checkout repository with submodules
@@ -49,7 +49,7 @@ jobs:
         id: cache-sdk
         uses: actions/cache@v4
         with:
-          path: ${{ runner.temp }}/android-sdk
+          path: /tmp/android-sdk
           key: android-sdk-37-ndk-27.2.12479018-${{ runner.os }}
 
       - name: Install Android SDK 37 & NDK 27.2.12479018
