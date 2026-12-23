@@ -178,21 +178,30 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Cache lifted C sources and ARM64 build objects
+      - name: Cache lifted C sources
         uses: actions/cache@v4
         with:
           path: |
             generated/sims2-x86
             generated/ijl15-x86
             generated/dispatch
+          key: sims2-lifted-${{ hashFiles('tools/lift_sims2.py', 'dependencies.json', 'patches/**') }}
+          restore-keys: |
+            sims2-lifted-
+            sims2-arm64-lto-
+
+      - name: Cache ARM64 build objects (ARMv9-A / Cortex-X3 / ThinLTO)
+        uses: actions/cache@v4
+        with:
+          path: |
             build/arm64/obj
             build/arm64/objects.json
             build/arm64/overrides
             build/arm64/native-generated
             build/arm64/thinlto-cache
-          key: sims2-arm64-lto-${{ hashFiles('tools/build_android.py', 'tools/lift_sims2.py', 'android/host/**', 'android/render/**', 'android/runtime/**', 'dependencies.json', 'patches/**') }}
+          key: sims2-arm64-v40pro-${{ hashFiles('tools/build_android.py', 'android/host/**', 'android/render/**', 'android/runtime/**', 'dependencies.json', 'patches/**') }}
           restore-keys: |
-            sims2-arm64-lto-
+            sims2-arm64-v40pro-
 
       - name: Lift x86 binaries to C
         run: |

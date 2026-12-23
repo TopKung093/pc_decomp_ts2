@@ -13,6 +13,7 @@ int s2_render_msaa(void);
 int s2_render_upscaler(void);
 int s2_sim_fast_forward(void);
 void s2_set_sim_fast_forward(int active);
+int s2_is_loading(void);
 int s2_ui_drawing(void);
 /* Physical main-scene background clear; caller must target the backbuffer. */
 int s2_ui_scene_clear_rect(uint32_t rect[4]);

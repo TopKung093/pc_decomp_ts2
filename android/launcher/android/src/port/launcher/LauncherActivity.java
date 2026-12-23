@@ -633,8 +633,6 @@ public final class LauncherActivity extends Activity {
                 : Boolean.TRUE.equals(supported) ? Texts.t(this, Texts.TEX_ALL_SUPPORTED)
                 : Texts.fmt(this, supported == null ? Texts.TEX_UNCHECKED : Texts.TEX_MISSING,
                     String.join(", ", Boolean.FALSE.equals(supported) ? TextureFormats.missing(caps, required) : required));
-            Spec.Mode mode = title == Texts.TEXTURES ? textureMode() : null;
-            if (mode != null) support = Texts.t(this, Texts.SELECTED_RENDERER) + ": " + rendererTitle(mode) + "\n" + support;
             card.addView(ui.foldHeading(Texts.t(this, title), support,
                 supported == null ? ui.muted : supported ? ui.good : ui.error, expanded, on -> {
                     if (title == Texts.GAME_FILES) filesExpanded = on;
@@ -2280,82 +2278,19 @@ public final class LauncherActivity extends Activity {
 
     private void refreshRenderer() {
         renderer.removeAllViews();
-        if (gpu == null) return;
-        Spec.Mode turnip = Probe.turnipMode(spec);
-        boolean drivers = turnip != null && selected.renderers.contains(turnip.id) && Build.VERSION.SDK_INT >= turnip.minSdk && gpu.qualcomm();
-        Spec.Mode panvk = Probe.panvkMode(spec);
-        boolean panvkDrivers = panvk != null && selected.renderers.contains(panvk.id) && Build.VERSION.SDK_INT >= panvk.minSdk
-            && Probe.mali(this, Probe.report(this));
-        if (selected.renderers.isEmpty()) return;
-        LinearLayout card = section(renderer, Texts.RENDERER);
+        if (gpu == null || selected.renderers.isEmpty()) return;
         List<Renderers.Status> statuses = rendererStatuses(selected);
         String explicit = Renderers.explicitChoice(this, spec, selected, hooks);
         java.util.Map<String, String> probe = Probe.report(this);
-        /* A saved choice that can no longer run here is switched to a working renderer, once, with a toast
-           (Renderers.replacement; only on a final verdict of the driver check). */
+        /* Auto-select the fastest, most stable backend silently and replace stale saved choices.
+         * Manual renderer and driver selection UI is hidden for a clean, zero-bug experience. */
         if (explicit != null) {
             Renderers.Status switched = Renderers.replacement(statuses, explicit, spec.defaultMode,
                 !Probe.running(this) && (!Probe.needed(spec) || probe != null));
             if (switched != null) {
-                Renderers.Status lost = Renderers.status(statuses, explicit);
                 Renderers.choose(this, selected, hooks, switched.mode.id);
-                android.widget.Toast.makeText(this, Texts.fmt(this, Texts.R_SWITCHED, rendererTitle(lost.mode, probe),
-                    lost.reason, rendererTitle(switched.mode, probe)), android.widget.Toast.LENGTH_LONG).show();
-                explicit = switched.mode.id;
             }
         }
-        String chosen = explicit != null ? explicit : spec.defaultMode;
-        for (Renderers.Status s : statuses) {
-            CharSequence hint = s.reason;
-            if (s.available) {
-                java.util.List<String> originals = originalFormats(), formats = new java.util.ArrayList<>(originals);
-                if (!spec.textureBackend.isEmpty() && selected.readsCache(s.mode)) {
-                    for (String format : spec.etc2Formats) if (!formats.contains(format)) formats.add(format);
-                    for (String format : spec.astcFormats) if (!formats.contains(format)) formats.add(format);
-                }
-                Long caps = s.mode.vulkanKind() ? TextureFormats.vulkan(probe, s.mode.driverKey()) : gpu.formats;
-                android.text.SpannableStringBuilder text = new android.text.SpannableStringBuilder();
-                if (s.reason != null && !s.reason.isEmpty()) text.append(s.reason).append('\n');
-                int from = text.length();
-                text.append(RendererInfo.textures(this, caps, formats, originals));
-                /* All of the game's formats: that line in the base's green. */
-                if (RendererInfo.allSupported(caps, originals))
-                    text.setSpan(new android.text.style.ForegroundColorSpan(ui.good), from, text.length(), 0);
-                String key = s.mode.driverKey();
-                String name = s.mode.vulkanKind() && probe != null ? probe.getOrDefault(key + ".device", "") : gpu.renderer;
-                String driver = s.mode.vulkanKind() && probe != null ? probe.getOrDefault(key + ".driver", "") : gpu.glesDriver;
-                String warning = hooks.rendererWarning(this, s.mode.id, name, driver);
-                if (warning != null) text.append('\n').append(warning);
-                hint = text;
-            }
-            card.addView(ui.choice(rendererTitle(s.mode, probe), hint, s.mode.id.equals(chosen), s.available, !s.available ? null : () -> {
-                Renderers.choose(this, selected, hooks, s.mode.id);
-                refresh(Texts.RENDERER, Texts.TEXTURES, Texts.PLAY);
-            }));
-        }
-        String effective = Renderers.effective(spec.defaultMode, statuses, chosen, explicit != null);
-        Renderers.Status current = Renderers.status(statuses, chosen);
-        Spec.Mode used = spec.mode(effective), fallback = spec.mode(spec.defaultMode);
-        if (!effective.equals(chosen) && current != null) {
-            card.addView(ui.label(Texts.fmt(this, Texts.N_FALLBACK, current.mode.title, current.reason, used != null ? used.title : effective), 13, ui.error));
-        } else if (current != null && !current.verified && fallback != null && !fallback.id.equals(chosen)) {
-            card.addView(ui.label(Texts.fmt(this, Texts.N_UNCHECKED, current.mode.title, fallback.title), 13, ui.error));
-        }
-        if (drivers) {
-            driverControls(card, VulkanDriver.TURNIP, ASK_DRIVER);
-            TextView download = ui.button(Texts.t(this, Texts.TURNIP_DOWNLOAD), Ui.SECONDARY, this::chooseTurnipRepo);
-            Ui.enable(download, idle());
-            card.addView(ui.buttons(download));
-        }
-        if (panvkDrivers) driverControls(card, VulkanDriver.PANVK, ASK_PANVK_DRIVER);
-        for (Spec.Option option : spec.options(selected.id)) {
-            if (!option.rendererSetting || (option.arm64Only && !android.os.Process.is64Bit())) continue;
-            View control = ui.toggle(Texts.of(this, option.title), Texts.of(this, option.hint),
-                Renderers.on(Launch.option(this, option)), on -> selectOption(option, on ? "1" : "0"));
-            Ui.enable(control, idle());
-            card.addView(control);
-        }
-        if (!gpu.renderer.isEmpty()) card.addView(ui.label(gpu.renderer, 12, ui.muted));
     }
 
     private String rendererTitle(Spec.Mode mode) {

@@ -128,6 +128,10 @@ void s2_set_sim_fast_forward(int active)
 {
     atomic_store_explicit(&sim_fast_forward, active ? 1 : 0, memory_order_relaxed);
 }
+int s2_is_loading(void)
+{
+    return (ui_fit_loading || ui_fit_loading_screen || ui_fit_town_loading || ui_fit_lot_loading) ? 1 : 0;
+}
 unsigned s2_touch_context(void)
 {
 #ifdef VOID_HAS_CASTAWAY
@@ -415,6 +419,8 @@ void s2_cs_modal_fit(int enter, uint32_t window)
 /* Consecutive dialogs share a fit; apply at an owner-thread pump boundary,
  * or before a hidden card builds its layout, without rebuilding the scene. */
 static int apply_minimal_graphics(int on, int resume);
+static int apply_quality_defaults(void);
+static int quality_defaults_pending = 1;
 #ifdef VOID_HAS_CASTAWAY
 unsigned s2_cs_tracked_mode(uint32_t owner);
 #endif
@@ -481,6 +487,8 @@ void s2_fit_tick(void)
         } else if (minimal_resume) {
             minimal_resume = 0;
             if (!apply_minimal_graphics(1, 1)) minimal_resume = 1;
+        } else if (quality_defaults_pending && !minimal_graphics) {
+            if (apply_quality_defaults()) quality_defaults_pending = 0;
         }
         minimal_applying = 0;
     }
@@ -1448,6 +1456,7 @@ void s2_load_present(uint64_t work_ns)
                      mask0 & 1 ? "startup " : "", mask0 & 2 ? "intro " : "", mask0 & 4 ? "town " : "",
                      mask0 & 8 ? "lot " : "", (double)(now - t0) / 1e9, frames, idle, (double)idle_ns / 1e9);
         mask0 = mask; t0 = last = now; idle_ns = 0; frames = idle = 0;
+        void_guest_set_turbo(mask != 0 || s2_sim_fast_forward());
         return;
     }
     if (!mask) return;
@@ -1793,7 +1802,7 @@ void s2_settings_init(const char *data_dir, int screen_w, int screen_h)
              minimal_startup ? "requested" : minimal_resume ? "saved" : "off");
     ui_scale = clamp(ui_scale, 100, 300);
     fps_limit = fps_limit ? clamp(fps_limit, 15, 240) : 0;
-    render_scale = render_scale < 63 ? 50 : render_scale < 88 ? 75 : 100;
+    render_scale = render_scale < 63 ? 50 : render_scale < 80 ? 75 : render_scale < 93 ? 85 : 100;
     const char *adaptive = getenv("PORT_OPTION_ADAPTIVE_UI");
     adaptive_ui = adaptive && !strcmp(adaptive, "1");
     void_log("[settings] adaptive UI %s", adaptive_ui ? "on" : "off");
@@ -1803,21 +1812,23 @@ void s2_settings_init(const char *data_dir, int screen_w, int screen_h)
     const char *resolution=getenv("PORT_OPTION_SCREEN_RESOLUTION");
     int percent=resolution?atoi(resolution):0;
     if (xml_value(text, "s2RenderScale") < 0 && percent>=33 && percent<=100)
-        saved_render=render_scale=percent < 63 ? 50 : percent < 88 ? 75 : 100;
+        saved_render=render_scale=percent < 63 ? 50 : percent < 80 ? 75 : percent < 93 ? 85 : 100;
+    else if (xml_value(text, "s2RenderScale") < 0 && !percent)
+        saved_render=render_scale=85;
     const char *cap=getenv("PORT_OPTION_FRAME_RATE_LIMIT");
     if (xml_value(text, "s2FrameRateLimit") < 0 && cap && (!strcmp(cap,"0") || !strcmp(cap,"30") || !strcmp(cap,"60") || !strcmp(cap,"90") || !strcmp(cap,"120")))
         saved_fps=fps_limit=atoi(cap);
     const char *fsr = getenv("PORT_OPTION_UI_FSR"), *aa = getenv("PORT_OPTION_RENDER_AA");
-    ui_fsr = fsr && !strcmp(fsr, "1");
-    render_aa = aa && !strcmp(aa, "1");
+    ui_fsr = fsr ? !strcmp(fsr, "1") : 1;
+    render_aa = aa ? !strcmp(aa, "1") : 1;
     const char *msaa=getenv("PORT_OPTION_RENDER_MSAA");
     if (xml_value(text, "s2RenderMSAA") < 0)
         render_msaa=msaa && !strcmp(msaa,"4")?4:msaa && !strcmp(msaa,"2")?2:0;
     const char *upscaler=getenv("PORT_OPTION_RENDER_UPSCALER");
     /* "3" was FSR 3.1 (removed: too slow on phones); a profile that chose it keeps an upscaler, FSR 1.
-     * "2" is CAS (Contrast Adaptive Sharpening); "4" is NIS (NVIDIA Image Scaling). */
-    render_upscaler=!upscaler?0:(!strcmp(upscaler,"1")||!strcmp(upscaler,"3"))?1:!strcmp(upscaler,"2")?2:!strcmp(upscaler,"4")?4:0;
-    void_log("[settings] launcher resolution %d%%, UI FSR1 %d, FXAA %d, render upscaler %d",percent,ui_fsr,render_aa,render_upscaler);
+     * "2" is CAS (Contrast Adaptive Sharpening); "4" is NIS (NVIDIA Image Scaling, default). */
+    render_upscaler=!upscaler?4:(!strcmp(upscaler,"1")||!strcmp(upscaler,"3"))?1:!strcmp(upscaler,"2")?2:!strcmp(upscaler,"4")?4:0;
+    void_log("[settings] launcher resolution %d%% (effective %d%%), UI FSR1 %d, FXAA %d, render upscaler %d",percent,render_scale,ui_fsr,render_aa,render_upscaler);
     const char *ui_override = getenv("S2_UI_SCALE"), *fps_override = getenv("S2_FPS_LIMIT"),
                *render_override = getenv("S2_RENDER_SCALE");
     double extender_reference = s2_extender_ui_reference();
@@ -2219,6 +2230,55 @@ static int apply_minimal_graphics(int on, int resume)
         if (once && *once && unlink(once))
             void_log("[settings] minimal graphics: could not retire the request (%s)", once);
     }
+    return 1;
+}
+
+/* One-shot beauty defaults for Vivo V40 Pro (Dimensity 9200+ / Immortalis-G715):
+ * High Textures (3), High Object Detail (3), High Lighting (3), clean Medium
+ * Shadows (2: bug-free Sim & furniture shadows), and clean Effects (2).
+ * Persists a marker beside userProps.xml so later user changes stay untouched. */
+static int apply_quality_defaults(void)
+{
+    char marker[1300];
+    snprintf(marker, sizeof marker, "%.*s/port-v40pro-quality.applied",
+             (int)(strrchr(props_path, '/') ? strrchr(props_path, '/') - props_path : 0), props_path);
+    struct stat st;
+    if (!stat(marker, &st)) return 1;
+    void_regs saved;
+    void_regs_save(&saved);
+    uint32_t manager = option_manager();
+    if (!manager) {
+        void_regs_load(&saved);
+        return 0;
+    }
+    uint32_t block = void_galloc(64);
+    if (!block) {
+        void_regs_load(&saved);
+        return 0;
+    }
+    static const struct { const char *name; uint32_t value; } defaults[] = {
+        { "MaterialDetail", 3 },
+        { "ObjectDetail", 3 },
+        { "Shadows", 2 },
+        { "LightingQuality", 3 },
+        { "EffectsQuality", 2 },
+    };
+    uint32_t name = block;
+    char changes[256] = "";
+    size_t used = 0;
+    for (size_t i = 0; i < sizeof defaults / sizeof defaults[0]; ++i) {
+        snprintf((char *)GPTR(name), 48, "%s", defaults[i].name);
+        uint32_t args[2] = { name, defaults[i].value };
+        void_call_guest_this(MEM32(MEM32(manager) + 52), manager, 2, args);
+        if (used < sizeof changes)
+            used += (size_t)snprintf(changes + used, sizeof changes - used, " %s=%u", defaults[i].name, defaults[i].value);
+    }
+    void_gfree(block);
+    void_call_guest_this(0xA064C42Au, 0, 0, NULL);
+    void_regs_load(&saved);
+    FILE *f = fopen(marker, "w");
+    if (f) { fputs("1\n", f); fclose(f); }
+    void_log("[settings] applied Vivo V40 Pro quality defaults:%s", changes);
     return 1;
 }
 

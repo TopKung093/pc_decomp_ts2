@@ -151,7 +151,7 @@ S2R_VK_GLOBAL(S2R_VK_DECLARE)
 S2R_VK_INSTANCE(S2R_VK_DECLARE)
 S2R_VK_DEVICE(S2R_VK_DECLARE)
 static PFN_vkGetInstanceProcAddr vk_gipa;
-#define FRAMES 2
+#define FRAMES 3
 #define MAX_IMAGES 8
 #define QUERIES_PER_SLOT 1024u
 
@@ -4101,13 +4101,11 @@ static int vk_init(s2r_device *d)
         V.ts_ok = tr == VK_SUCCESS;
         if (!V.ts_ok) LOGVK("vkCreateQueryPool (timestamps): VkResult %d; GPU timing disabled", (int)tr);
     }
-    /* Uniforms 8 MiB (2 MiB a frame on a lot, Monty Ranch on the Pixel 10a: four frames, two in
-       flight), staging 8 MiB (texture levels above a 2 MiB chunk get a buffer of their own, freed with
-       the frame), DrawPrimitiveUP data 8 MiB (the interface's quads). They were 16, 64 and 32 MiB,
-       resident for good (ring_report logs what a frame takes). */
-    if (!ring_create(&V.uniforms, 8u << 20, 1u << 20, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, 64u << 10) ||
+    /* Triple-buffered persistent rings: uniforms 12 MiB (1 MiB chunks), staging 8 MiB,
+       stream 12 MiB so day/night lighting/matrix updates never stall waiting on fences. */
+    if (!ring_create(&V.uniforms, 12u << 20, 1u << 20, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, 64u << 10) ||
         !ring_create(&V.staging, 8u << 20, 2u << 20, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 0) ||
-        !ring_create(&V.stream, 8u << 20, 1u << 20, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT, 0)) {
+        !ring_create(&V.stream, 12u << 20, 1u << 20, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT, 0)) {
         LOGVK("ring buffers failed");
         s2r_fail_note("Vulkan (%s): the uniform, staging and stream buffers could not be created", V.props.deviceName);
         return 0;

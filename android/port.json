@@ -1251,7 +1251,7 @@
         "pt-PT": "Resolução do jogo (% da tela do dispositivo)",
         "hu": "A játék felbontása (a készülék képernyőjének %-a)"
       },
-      "default": "100",
+      "default": "85",
       "choices": [
         {
           "value": "0",
@@ -1298,6 +1298,10 @@
         {
           "value": "75",
           "title": "75%"
+        },
+        {
+          "value": "85",
+          "title": "85%"
         },
         {
           "value": "100",
@@ -1429,7 +1433,7 @@
         "pt-PT": "FSR 1 para texturas de interface",
         "hu": "FSR 1 az interfészszövegek esetében"
       },
-      "default": "0",
+      "default": "1",
       "choices": [
         {
           "value": "0",
@@ -1511,7 +1515,7 @@
         "pt-PT": "Render antialiasing",
         "hu": "Render antialiasing"
       },
-      "default": "0",
+      "default": "1",
       "choices": [
         {
           "value": "0",
@@ -1635,7 +1639,7 @@
         "pt-PT": "Render upscaling",
         "hu": "Folyamatos átalakítás"
       },
-      "default": "0",
+      "default": "4",
       "choices": [
         {
           "value": "0",

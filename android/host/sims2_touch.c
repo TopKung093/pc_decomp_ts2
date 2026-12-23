@@ -1482,7 +1482,9 @@ static uint32_t touch_time_band(uint32_t root, int x, int y)
         if (l < left) left = l; if (t < top) top = t;
         if (r > right) right = r; if (b > bottom) bottom = b;
     }
-    return x >= left && x < right && y >= top && y < bottom ? clock : 0;
+    int pad_x = (right - left) * 15 / 100;
+    int pad_y = (bottom - top) * 15 / 100;
+    return x >= left - pad_x && x < right + pad_x && y >= top - pad_y && y < bottom + pad_y ? clock : 0;
 }
 
 static int touch_swipe_apply(uint32_t window, int amount, unsigned context, uint64_t size, unsigned epoch)
@@ -2049,11 +2051,12 @@ static uint32_t touch_ui_target(uint32_t root, uint32_t hit, int *x, int *y, int
             MEM32(parent) == 0xA0DDA24Cu) row_menu = touch_pie_owner(parent);
         if (row_menu ? (MEM32(window + 0xE8) & 3) == 3 && touch_pie_item(window, row_menu)
                      : touch_ui_button(window)) {
-            /* Time controls must only receive a direct tap. Expanding them can turn a
-             * queue/HUD tap into a click on the pause indicator or a neighboring speed. */
+            /* Expand bottom-left speed buttons (pause/1x/2x/3x) by 30% (15% each side)
+             * for reliable thumb taps without jumping to unrelated HUD/queue controls. */
             uint32_t id = MEM32(window + 0x10);
-            if (!row_menu && (id == 0x6C364770u || id == 0x27D7258Fu || id == 0x57E01CC1u ||
-                id == 0x37E01CC3u || id == 0x47E01CC5u)) continue;
+            int speed_btn = !row_menu && (id == 0x27D7258Fu || id == 0x57E01CC1u ||
+                id == 0x37E01CC3u || id == 0x47E01CC5u);
+            if (!row_menu && id == 0x6C364770u) continue;
             /* The native pie hit test requires a child of the row, including its label. */
             uint32_t bounds = row_menu ? touch_pie_label(window) : window;
             if (!bounds) continue;
@@ -2062,9 +2065,10 @@ static uint32_t touch_ui_target(uint32_t root, uint32_t hit, int *x, int *y, int
             if (left < -8192 || top < -8192 || right > 8192 || bottom > 8192 || right < left || bottom < top) continue;
             int width = right - left, height = bottom - top;
             if (width > 0 && height > 0 && width <= 8192 && height <= 8192 &&
-                (row_menu || width < minimum || height < minimum)) {
+                (speed_btn || row_menu || width < minimum || height < minimum)) {
                 double cx = (left + right) * .5, cy = (top + bottom) * .5;
-                double half_w = fmax(width, minimum) * .5, half_h = fmax(height, minimum) * .5;
+                double half_w = speed_btn ? width * 0.65 : fmax(width, minimum) * .5;
+                double half_h = speed_btn ? height * 0.65 : fmax(height, minimum) * .5;
                 if (row_menu) { half_w += minimum / 8; half_h += minimum / 8; }
                 double distance = (px - cx) * (px - cx) + (py - cy) * (py - cy);
                 if (fabs(px - cx) <= half_w && fabs(py - cy) <= half_h && distance < best_distance) {

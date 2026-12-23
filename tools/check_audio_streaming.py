@@ -543,8 +543,8 @@ int main(void)
     assert(s->asked.sharing == AAUDIO_SHARING_MODE_SHARED && s->asked.format == AAUDIO_FORMAT_PCM_I16);
     assert(s->asked.channels == 2 && s->asked.usage == AAUDIO_USAGE_GAME && s->asked.content == AAUDIO_CONTENT_TYPE_MUSIC);
     assert(s->asked.data && s->asked.error && s->size == 3 * dev_burst);
-    /* Low water: one burst and the 12 ms margin; high water one 10 ms tick above. */
-    assert(atomic_load(&low_water) == 832 && atomic_load(&high_water) == 1312);
+    /* Low water: one burst and the 16 ms margin; high water one 10 ms tick above. */
+    assert(atomic_load(&low_water) == 1024 && atomic_load(&high_water) == 1504);
     assert(logged("output: low-latency (asked low-latency), 48000 Hz, burst 256, buffer 2048 -> 768 of 2048 frames"));
     void_audio_close();
     assert(close_count == 1 && !running && !atomic_load(&active) && !void_audio_want());

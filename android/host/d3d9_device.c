@@ -655,6 +655,7 @@ void d3d_present(d3d_device *d)
     int ff = detect_fast_forward();
     s2_set_sim_fast_forward(ff);
     void_audio_set_fast_forward(ff);
+    void_guest_set_turbo(ff || s2_is_loading());
     /* During 2x/3x fast-forward, cap visual presents to 30 FPS so SimAntics
      * ticks run at full speed without blocking on redundant swap/post-process work. */
     if (ff && d->frame >= 8 && !(void_audio_pause_state() & 1u) &&

@@ -636,11 +636,15 @@ WINAPI_EXPORT(D3DX, D3DXFillCubeTextureTX, 2)
  * "hr=XXXXXXXX" then the messages), so the game sees the error Windows gives.
  * Returns 1 with *out an ID3DXBuffer of bytecode, -1 with *out an ID3DXBuffer
  * of messages and *hr the HRESULT, or 0 when the cache cannot answer. */
+#ifndef S2_BUILD_COMMIT
+#define S2_BUILD_COMMIT "dev"
+#endif
+
 static int cache_answer(uint64_t h, uint32_t *out, uint32_t *hr)
 {
     char path[1200];
     size_t size = 0;
-    snprintf(path, sizeof path, "%s/shadercache/%016llx.bin", void_data_dir(), (unsigned long long)h);
+    snprintf(path, sizeof path, "%s/shadercache-%s/%016llx.bin", void_data_dir(), S2_BUILD_COMMIT, (unsigned long long)h);
     char *blob = read_all(path, &size);
     if (blob) {
         *out = make_buffer(blob, (uint32_t)size);
@@ -648,7 +652,7 @@ static int cache_answer(uint64_t h, uint32_t *out, uint32_t *hr)
         if (!*out) { *hr = E_OUTOFMEMORY_; return -1; }
         return 1;
     }
-    snprintf(path, sizeof path, "%s/shadercache/%016llx.err", void_data_dir(), (unsigned long long)h);
+    snprintf(path, sizeof path, "%s/shadercache-%s/%016llx.err", void_data_dir(), S2_BUILD_COMMIT, (unsigned long long)h);
     blob = read_all(path, &size);
     if (!blob) return 0;
     unsigned long code = 0;
@@ -683,7 +687,7 @@ static int shader_service(uint32_t src, uint32_t len, uint32_t defines, uint32_t
     h = fnv(h, profile, strlen(profile) + 1);
     h = fnv(h, &flags, 4);
     char dir[1100], path[1200];
-    snprintf(dir, sizeof dir, "%s/shadercache", void_data_dir());
+    snprintf(dir, sizeof dir, "%s/shadercache-%s", void_data_dir(), S2_BUILD_COMMIT);
     mkdir(dir, 0775);
     int answer = cache_answer(h, out, hr);
     if (answer) {
@@ -691,7 +695,7 @@ static int shader_service(uint32_t src, uint32_t len, uint32_t defines, uint32_t
         return answer;
     }
     /* Record the request for offline compilation. */
-    snprintf(dir, sizeof dir, "%s/shadercache/requests", void_data_dir());
+    snprintf(dir, sizeof dir, "%s/shadercache-%s/requests", void_data_dir(), S2_BUILD_COMMIT);
     mkdir(dir, 0775);
     snprintf(path, sizeof path, "%s/%016llx.req", dir, (unsigned long long)h);
     FILE *f = fopen(path, "wb");
@@ -708,8 +712,8 @@ static int shader_service(uint32_t src, uint32_t len, uint32_t defines, uint32_t
     int wait_ms = wait ? atoi(wait) * 1000 : 0;
     if (wait_ms <= 0) return 0;
     char bin[1200], err[1200];
-    snprintf(bin, sizeof bin, "%s/shadercache/%016llx.bin", void_data_dir(), (unsigned long long)h);
-    snprintf(err, sizeof err, "%s/shadercache/%016llx.err", void_data_dir(), (unsigned long long)h);
+    snprintf(bin, sizeof bin, "%s/shadercache-%s/%016llx.bin", void_data_dir(), S2_BUILD_COMMIT, (unsigned long long)h);
+    snprintf(err, sizeof err, "%s/shadercache-%s/%016llx.err", void_data_dir(), S2_BUILD_COMMIT, (unsigned long long)h);
     void_blocking_begin();
     for (int waited = 0; waited < wait_ms && access(bin, F_OK) && access(err, F_OK); waited += 100) usleep(100000);
     void_blocking_end();

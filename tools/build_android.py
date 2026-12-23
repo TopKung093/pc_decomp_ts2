@@ -71,7 +71,8 @@ TARGET = f"aarch64-linux-android{API}"
 OUT = ROOT / "build/arm64"
 # -ffunction-sections: the link packs the functions the device runs together
 # (tools/make_symbol_order.py), which needs each in a section of its own.
-COMMON = ["--target=" + TARGET, "-fno-strict-aliasing", "-fwrapv", "-fvisibility=hidden", "-fPIC",
+COMMON = ["--target=" + TARGET, "-march=armv9-a+simd", "-mtune=cortex-x3", "-fno-semantic-interposition",
+          "-fno-strict-aliasing", "-fwrapv", "-fvisibility=hidden", "-fPIC",
           "-ffp-contract=off", "-fno-math-errno", "-g0", "-ffunction-sections"]
 # The ring of the last function entries (RECOMP_TRACE: what a trap or fatal
 # signal dumps) costs a load and two stores at every call; --trace builds it.
@@ -1402,8 +1403,14 @@ def main():
     # The first location gains ~12% (42-51 fps against 38-45) from the
     # profile, the map's settled phase more; a build without it is an explicit
     # choice, since it recompiles every generated object.
-    if args.pgo_use is None and not args.no_pgo and not args.pgo_generate and (ROOT / "build/pgo/abb24fae-20261022.profdata").is_file():
-        args.pgo_use = str(ROOT / "build/pgo/abb24fae-20261022.profdata")
+    if args.pgo_use is None and not args.no_pgo and not args.pgo_generate:
+        default_pgo = ROOT / "build/pgo/abb24fae-20261022.profdata"
+        if default_pgo.is_file():
+            args.pgo_use = str(default_pgo)
+        elif (ROOT / "build/pgo").is_dir():
+            candidates = sorted((ROOT / "build/pgo").glob("*.profdata"))
+            if candidates:
+                args.pgo_use = str(candidates[0])
     if args.no_pgo:
         args.pgo_use = None
     if not args.no_cold_minsize:
@@ -1558,10 +1565,19 @@ def main():
     if args.release:
         host_flags = host_flags + ["-DVOID_RELEASE", "-I" + GENERATED.relative_to(ROOT).as_posix()]
     host_dir = "obj/host-app" if args.shared else "obj/host"
+    try:
+        build_commit = subprocess.check_output(
+            ["git", "rev-parse", "--short=8", "HEAD"], cwd=ROOT, text=True, stderr=subprocess.DEVNULL
+        ).strip() or "dev"
+    except Exception:
+        build_commit = "dev"
+    commit_flag = f'-DS2_BUILD_COMMIT="{build_commit}"'
     for source in [] if args.compile_only else host_sources():
         source = castaway_resolver_source(source)
         obj = OUT / host_dir / (source.stem + ".o")
         flags = host_flags + (["-DVOID_RT_CHECK"] if args.rt_check and source.stem.startswith("d3d9_") else [])
+        if source.name == "d3dx9.c":
+            flags = flags + [commit_flag]
         if source.name in ("sims2_window_search.c", "sims2_cs_window.c", "sims2_base_window.c"):
             # Its fused guest frames use the lift's memory and tracing modes.
             flags = [f for f in flags if f != "-DRECOMP_TRACE"] + [
@@ -1582,8 +1598,9 @@ def main():
     render_flags = host_flags + ["-Iandroid/render", "-I" + MOJO_DIR, "-I" + RENDER_GEN.relative_to(ROOT).as_posix()]
     for source in [] if args.compile_only else sorted(RENDER_DIR.glob("*.c")):
         obj = OUT / ("obj/render-app" if args.shared else "obj/render") / (source.stem + ".o")
-        inputs = [sha_file(source), host_digest, header_digest(sorted((ROOT / MOJO_DIR).glob("*.h"))), compiler_sha, render_flags]
-        jobs.append((source, obj, render_flags, hashlib.sha256(json.dumps(inputs).encode()).hexdigest()))
+        rflags = render_flags + ([commit_flag] if source.name == "s2r_core.c" else [])
+        inputs = [sha_file(source), host_digest, header_digest(sorted((ROOT / MOJO_DIR).glob("*.h"))), compiler_sha, rflags]
+        jobs.append((source, obj, rflags, hashlib.sha256(json.dumps(inputs).encode()).hexdigest()))
     glslang_build_info()
     cxx_opt = "-O2" if args.abi == "arm32" else "-O3"
     cxx_flags = COMMON + EMULATED_TLS + [cxx_opt, "-std=c++17", "-fno-exceptions", "-fno-rtti", "-DGLSLANG_OSINCLUDE_UNIX",

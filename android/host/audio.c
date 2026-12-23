@@ -94,8 +94,8 @@ static int sem_wait_monotonic(sem_t *sem, const struct timespec *deadline)
  * device underruns are the start's, not lateness to answer for. */
 #define START_GRACE_NS 200000000LL
 #define LOW_LATENCY_STALLS 2
-#define MARGIN_FIRST_MS 12u
-#define MARGIN_FF_EXTRA_MS 12u               /* extra cushion during 2x/3x fast-forward ticks */
+#define MARGIN_FIRST_MS 16u
+#define MARGIN_FF_EXTRA_MS 16u               /* extra cushion during 2x/3x fast-forward ticks */
 #define MARGIN_MAX_MS 320u                   /* heavy community lot loads can stall >200 ms */
 #define LATENCY_POLL_NS 100000000LL
 #define SUMMARY_NS 10000000000LL

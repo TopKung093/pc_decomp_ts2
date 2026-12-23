@@ -22,10 +22,12 @@
 #include "../host/hud.h"
 #include "../host/sims2_settings.h"
 #include "../launcher/native/replacements/renderer_failure.h"
+#include <errno.h>
 #include <jni.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <sys/system_properties.h>
 #include <time.h>
 #include <unistd.h>
@@ -832,6 +834,10 @@ void s2r_present(d3d_device *d, uint64_t game_cpu_ns, uint64_t game_wait_ns, uin
  * extracted (the app-local drivers and adrenotools), the app cache (program
  * binaries, SPIR-V, the Vulkan pipeline cache). An id outside 0..4 does not
  * change the selection or the Vulkan driver. */
+#ifndef S2_BUILD_COMMIT
+#define S2_BUILD_COMMIT "dev"
+#endif
+
 JNIEXPORT void JNICALL Java_org_sims2_port_GameActivity_nativeRenderer(JNIEnv *env, jclass type, jint mode,
     jstring library_dir, jstring cache)
 {
@@ -847,7 +853,15 @@ JNIEXPORT void JNICALL Java_org_sims2_port_GameActivity_nativeRenderer(JNIEnv *e
     if (cache) {
         const char *c = (*env)->GetStringUTFChars(env, cache, NULL);
         if (c) {
-            snprintf(cache_dir, sizeof cache_dir, "%s", c);
+            mkdir(c, 0775);
+            int n = snprintf(cache_dir, sizeof cache_dir, "%s/build-%s", c, S2_BUILD_COMMIT);
+            if (n > 0 && (size_t)n < sizeof cache_dir) {
+                if (mkdir(cache_dir, 0775) != 0 && errno != EEXIST)
+                    snprintf(cache_dir, sizeof cache_dir, "%s", c);
+            } else {
+                snprintf(cache_dir, sizeof cache_dir, "%s", c);
+            }
+            S2R_LOG("shader cache dir: %s", cache_dir);
             (*env)->ReleaseStringUTFChars(env, cache, c);
         }
     }

@@ -1646,6 +1646,7 @@ static cpu_set_t big_cores, next_cores;
 static int big_cores_count, next_cores_count;
 static atomic_int main_pinned;
 static atomic_int main_guest_tid;
+static atomic_int guest_turbo_state = -1;
 static pthread_once_t big_cores_once = PTHREAD_ONCE_INIT;
 
 static long cpu_value(int cpu, const char *name)
@@ -1678,22 +1679,20 @@ static void big_cores_init(void)
     if (cpus < 2 || best == worst) return;       /* homogeneous or unknown: leave the scheduler alone */
     CPU_ZERO(&big_cores);
     for (int i = 0; i < cpus; ++i) if (value[i] == best) { CPU_SET(i, &big_cores); ++big_cores_count; }
-    /* A next tier at least 60% as capable is preferred for host helpers. */
+    /* A next tier at least 60% as capable is preferred for host helpers and 1x thermal-safe guest play. */
     CPU_ZERO(&next_cores);
     for (int i = 0; i < cpus; ++i)
         if (value[i] != best && value[i] * 10 >= best * 6) { CPU_SET(i, &next_cores); ++next_cores_count; }
     char list[64] = "";
     for (int i = 0, n = 0; i < cpus && n < 56; ++i)
         if (CPU_ISSET(i, &big_cores)) n += snprintf(list + n, sizeof list - (size_t)n, "%s%d", n ? "," : "", i);
-    void_log("[void] the main guest thread runs on cpus %s (%s %ld; others %ld), %d next fastest take the rest", list,
+    void_log("[void] prime core cpus %s (%s %ld; others %ld), %d big cores (thermal-safe 1x + helpers)", list,
         use_capacity ? "capacity" : "max frequency", best, worst, next_cores_count);
 }
 
-/* All guest threads share the biggest cores (the first is the game's main
- * thread, see yield_hook). Running the others on the next fastest cores gave
- * nothing back: the machine lets one run at a time, and the main thread's
- * core, idle while it waited for them, fell below the governor's 95% target
- * load (uag) and its clock with it, to 1.2 GHz from 1.7. */
+/* All guest threads start on big cores when available (Cortex-A715 tier on
+ * Dimensity 9200+), and the main simulation thread bursts onto the prime core
+ * (Cortex-X3) only during 2x/3x fast-forward and lot loading via void_guest_set_turbo(). */
 int void_is_main_guest_thread(void) { return t_main_thread; }
 
 static void pin_guest_thread(void)
@@ -1701,7 +1700,35 @@ static void pin_guest_thread(void)
     t_main_thread = atomic_exchange(&main_pinned, 1) == 0;
     if (t_main_thread) { atomic_store(&main_guest_tid, (int)gettid()); void_stat_main_thread(); }
     pthread_once(&big_cores_once, big_cores_init);
-    if (big_cores_count) sched_setaffinity(0, sizeof big_cores, &big_cores);
+    if (next_cores_count) {
+        if (t_main_thread) atomic_store(&guest_turbo_state, 0);
+        sched_setaffinity(0, sizeof next_cores, &next_cores);
+    } else if (big_cores_count) {
+        if (t_main_thread) atomic_store(&guest_turbo_state, 1);
+        sched_setaffinity(0, sizeof big_cores, &big_cores);
+    }
+}
+
+/* Dynamic OriginOS thermal-aware scheduling:
+ *   turbo=1 (2x/3x fast-forward or lot/town loading) -> Cortex-X3 prime core (big_cores)
+ *   turbo=0 (normal 1x gameplay / paused)            -> Cortex-A715 big cores (next_cores) */
+void void_guest_set_turbo(int turbo)
+{
+    int want = turbo ? 1 : 0;
+    if (atomic_load_explicit(&guest_turbo_state, memory_order_relaxed) == want) return;
+    int tid = atomic_load(&main_guest_tid);
+    if (!tid) return;
+    pthread_once(&big_cores_once, big_cores_init);
+    if (!big_cores_count || !next_cores_count) {
+        atomic_store_explicit(&guest_turbo_state, want, memory_order_relaxed);
+        return;
+    }
+    cpu_set_t mask = want ? big_cores : next_cores;
+    if (sched_setaffinity(tid, sizeof mask, &mask) == 0) {
+        atomic_store_explicit(&guest_turbo_state, want, memory_order_relaxed);
+        void_log("[void] main guest thread -> %s cores (TID %d, %d CPUs)",
+            want ? "prime (turbo FF/load)" : "big (thermal-safe 1x)", tid, CPU_COUNT(&mask));
+    }
 }
 
 /* Development A/B: only the main guest thread recorded by this process. */

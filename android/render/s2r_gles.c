@@ -574,10 +574,11 @@ static int gl_init(s2r_device *d)
     }
     GLint align = 256;
     glGetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, &align);
-    /* constants: 1.45 MiB a frame on a lot (Monty Ranch, Pixel 10a, ring_report): 8 MiB hold five frames */
-    ring_create(&G.uniforms, GL_UNIFORM_BUFFER, RING_CHUNK, 8, align > 0 ? (uint32_t)align : 256);
-    /* DrawPrimitiveUP data: the interface's quads, a few KiB a frame (8 MiB; 32 before) */
-    ring_create(&G.stream, GL_ARRAY_BUFFER, 1u << 20, 8, 16);
+    /* Triple-buffered persistent coherent rings: 12 MiB hold 6+ frames of dynamic lighting/matrices
+       during day/night transitions and community lot loads without waiting on GPU fences. */
+    ring_create(&G.uniforms, GL_UNIFORM_BUFFER, RING_CHUNK, 12, align > 0 ? (uint32_t)align : 256);
+    /* DrawPrimitiveUP data: the interface's quads and dynamic overlays (12 MiB) */
+    ring_create(&G.stream, GL_ARRAY_BUFFER, 1u << 20, 12, 16);
     G.frame = 1;
     glGenVertexArrays(1, &G.vao);
     glBindVertexArray(G.vao);

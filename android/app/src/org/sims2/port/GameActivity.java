@@ -488,7 +488,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
         positionTargetRadiusControls(density);
         toolsButton=objectButton(text(R.string.tools_menu),"…");
         toolsButton.setContentDescription(text(R.string.tools_menu));toolsButton.setVisibility(View.GONE);
-        FrameLayout.LayoutParams toolsLayout=new FrameLayout.LayoutParams(Math.round(52*density),Math.round(48*density),android.view.Gravity.RIGHT|android.view.Gravity.BOTTOM);
+        FrameLayout.LayoutParams toolsLayout=new FrameLayout.LayoutParams(Math.round(68*density),Math.round(62*density),android.view.Gravity.RIGHT|android.view.Gravity.BOTTOM);
         toolsLayout.rightMargin=toolsLayout.bottomMargin=Math.round(8*density);root.addView(toolsButton,toolsLayout);
         toolsButton.setOnClickListener(v->showToolMenu());
         toolsButton.setOnLongClickListener(v->{showToolMenu();return true;});

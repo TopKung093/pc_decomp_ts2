@@ -396,6 +396,7 @@ void void_clock_pause(int paused);
 /* threads.c: the cores a helper thread working beside the game should use. */
 int void_helper_cores(void *cpu_set_out);   /* a cpu_set_t */
 int void_guest_affinity(int mode);        /* diagnostic: own main TID, 0 big / 1 next / 2 union */
+void void_guest_set_turbo(int turbo);     /* 1 = prime core (FF/loading), 0 = big cores (1x thermal-safe) */
 /* perf_hint.c: Android performance hints for the game's and the render thread. */
 void void_perf_hint_start(int32_t game_tid, int32_t render_tid, int64_t target_ns);
 void void_perf_hint_report(int64_t actual_ns, int64_t target_ns);
